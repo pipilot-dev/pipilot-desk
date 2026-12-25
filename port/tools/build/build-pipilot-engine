@@ -11,9 +11,10 @@ const edits: [RegExp, string, string][] = [
 	[/PiPilotAgent\.js$/, 'mcpServers: { ...mcp.servers, pipilot:', 'mcpServers: { ...mcp.servers, ...this.opts.mcpServers, pipilot:'],
 	[/PiPilotAgent\.js$/, "headers: { 'x-pp-sdk': '1' },", "headers: this.opts.headers ?? { 'x-pp-sdk': '1' },"],
 	[/PiPilotAgent\.js$/, 'includePartialMessages: true,', 'includePartialMessages: true, messageQueue: this.opts.messageQueue,'],
+	[/PiPilotAgent\.js$/, "message: 'The user declined this action.'", "message: result?.message ?? 'The user declined this action.'"],
 	// The MCP client copies its headers once; ours change when the session is refreshed.
 	[/anyclaude-sdk[/\\]dist[/\\]mcp[/\\]client\.js$/, 'this.headers = { ...(config.headers ?? {}) };', 'this.headers = config.headers ?? {};'],
-	[/PiPilotAgent\.js$/, 'appendSystemPrompt: SYSTEM_ADDENDUM,', 'appendSystemPrompt: SYSTEM_ADDENDUM + (this.opts.addendum ?? ""),'],
+	[/PiPilotAgent\.js$/, 'appendSystemPrompt: SYSTEM_ADDENDUM,', 'onAskUser: this.opts.onAskUser, skills: this.opts.skills, appendSystemPrompt: SYSTEM_ADDENDUM + (this.opts.addendum ?? ""),'],
 ];
 const result = await Bun.build({
 	entrypoints: [join(source, 'main.mjs')],

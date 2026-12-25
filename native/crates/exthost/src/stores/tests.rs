@@ -115,15 +115,12 @@ fn the_product_stores_are_the_setting_default() {
     assert_eq!(property.schema["default"], product["extensionStores"]);
     let (stores, problems) = Stores::from_settings(&StoreSettings { product: Some(&product["extensionStores"]), ..StoreSettings::default() }, VERSION);
     assert!(problems.is_empty());
-    assert_eq!(ids(stores.enabled()), ["open-vsx", "zed-community"]);
-    let catalog = stores.get("zed-community").unwrap();
-    assert_eq!(catalog.url, zed::CATALOG_URL);
-    let found = stores.installable_extension("zed.catppuccin", None, false, Some(&catalog.id)).unwrap();
-    assert_eq!(found.publisher_trust_key(), "github.com/catppuccin");
-    let (changed, warning) = changed_store(catalog, &json!({"url":"https://other.example"}));
+    assert_eq!(ids(stores.enabled()), ["open-vsx"]);
+    let gallery = stores.get("open-vsx").unwrap();
+    let (changed, warning) = changed_store(gallery, &json!({"url":"https://other.example"}));
     assert!(!changed.enabled && warning.is_some());
-    let (disabled, _) = changed_store(catalog, &json!({"enabled":false}));
-    assert!(Stores::new(vec![disabled], VERSION).installable_extension("zed.catppuccin", None, false, Some(&catalog.id)).is_err());
+    let (disabled, _) = changed_store(gallery, &json!({"enabled":false}));
+    assert!(Stores::new(vec![disabled], VERSION).installable_extension("redhat.yaml", None, false, Some(&gallery.id)).is_err());
     assert_eq!(stores.get("open-vsx").unwrap().origin, Origin::Product);
     assert_eq!(stores.get("open-vsx").unwrap().verify, Verify::Gallery);
 }

@@ -1,6 +1,8 @@
 // The PiPilot agent as a child process of the IDE: one JSON message per line on stdin and stdout.
 // It is the CLI's own agent loop, sign-in and plan, so the IDE holds no provider key and no second account system.
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import readline from 'node:readline';
 import { login } from '@pipilot/cli/dist/auth.js';
 import { API_ROOT, DEFAULT_TIER, LLM_BASE, TIERS } from '@pipilot/cli/dist/config.js';
@@ -10,6 +12,7 @@ import { clear } from '@pipilot/cli/dist/store.js';
 import { PiPilotAgent } from '@pipilot/cli/dist/ui/PiPilotAgent.js';
 import { createOpenAIClient } from 'anyclaude-sdk';
 import { MessageQueue } from 'anyclaude-sdk/queue';
+import { loadSkillsFromFs } from 'anyclaude-sdk/skills';
 import { usage } from './plan.mjs';
 import { previewServer } from './preview-tool.mjs';
 
@@ -33,7 +36,39 @@ The person sees the files and your edits in the editor beside this chat. These r
 - To show or check work, use the preview tool (mcp__ide__preview). It runs phone, desktop and web apps inside the IDE.
 - Publish to a public URL only when the person asks for a link or asks to publish.
 - The pipilot_account tools reach the person's PiPilot account in the cloud: their projects, builds, deployments and media. They act on the cloud copy, not on the files open here.
+- A word like @src/app.ts in a message names a file or folder of the project: read it before you answer.
+- For work of several steps, keep a todo list with todo_write: the person watches it.
 - After you change an app that has a preview, open it and use it like a person would before you say the change works.`;
+
+// What the person chose in the composer. The rule is enforced below as well as told: a model that ignores the text is
+// still refused.
+const MODES = {
+	agent: '',
+	plan: 'PLAN MODE. Study the project and write a plan: what to change, in which files, in what order, and how to check it. Do not change files or run commands. End with the plan; the person decides whether to build it.',
+	ask: 'ASK MODE. Answer the question from the project and the web. Do not change files or run commands.',
+};
+const RULE = /\n*<pipilot-mode>[\s\S]*?<\/pipilot-mode>/g;
+// A saved title can hold the start of the rule, cut short.
+const titleOf = title => title.replace(/\s*<p?i?p?i?l?o?t?-?m?o?d?e?(?:>.*|…)$/, '');
+let mode = 'agent';
+/** The message as the model gets it. The mode goes last, so a saved chat keeps the person's words as its title. */
+function contentOf({ text, images = [], mode: chosen }) {
+	const full = MODES[chosen] ? `${text}\n\n<pipilot-mode>${MODES[chosen]}</pipilot-mode>` : text;
+	return images.length ? [{ type: 'text', text: full }, ...images.map(({ type, data }) => ({ type: 'image', source: { type: 'base64', media_type: type, data } }))] : full;
+}
+const shown = ({ text, images, mode: chosen }) => ({ type: 'user', text, images, mode: chosen });
+
+// The project's skills, as in Claude Code: .pipilot/skills and .claude/skills. Each is also a /command.
+const disk = {
+	readdir: async dir => (await fs.readdir(path.join(cwd, dir), { withFileTypes: true })).map(entry => ({ name: entry.name, isDir: entry.isDirectory() })),
+	readFile: file => fs.readFile(path.join(cwd, file), 'utf8').catch(() => null),
+};
+let skills = [];
+async function loadSkills() {
+	const found = [...await loadSkillsFromFs(disk, '.pipilot/skills'), ...await loadSkillsFromFs(disk, '.claude/skills')];
+	skills = found.filter((skill, index) => found.findIndex(other => other.name === skill.name) === index);
+	send({ type: 'skills', skills: skills.map(({ name, description }) => ({ name, description })) });
+}
 
 const store = new FileSessionStore();
 const waiting = new Map();
@@ -62,10 +97,18 @@ function newTurn() { turnId = crypto.randomUUID(); turnSent = false; chargedSinc
 // the agent takes the message, so every one delivered is charged once and a removed one is not. Nothing is delivered
 // before the current id has gone out on a model call, or that prompt would go uncharged.
 class PromptQueue extends MessageQueue {
+	prompts = new Map();
+	add(prompt) { const id = this.push(contentOf(prompt)); this.prompts.set(id, prompt); return id; }
 	shift() {
 		if (!turnSent) return undefined;
 		const message = super.shift();
-		if (message) { newTurn(); send({ type: 'delivered', id: message.id }); }
+		if (message) {
+			newTurn();
+			const prompt = this.prompts.get(message.id);
+			mode = prompt.mode;
+			send({ type: 'delivered', id: message.id });
+			send(shown(prompt));
+		}
 		return message;
 	}
 }
@@ -88,15 +131,22 @@ function createAgent(resume) {
 		cwd, tier, yolo: false, sessionId, resume,
 		addendum: ADDENDUM,
 		headers: modelHeaders,
+		skills,
+		onAskUser: question => ask({ type: 'question', question }),
 		messageQueue: queue,
 		mcpServers: { ide: previewServer(cwd, target => ask({ type: 'openPreview', target })), pipilot_account: accountServer },
 		onNotice: text => send({ type: 'notice', text }),
 	});
 	agent.setPermissionHandler(async ({ tool, input }) => {
+		// Reading, planning and asking come from tools that never reach this handler, or are let through here.
+		if (mode !== 'agent' && tool !== 'mcp__ide__preview' && tool !== 'ask_user_question' && tool !== 'skill' && !READS_ACCOUNT.test(tool)) {
+			return { decision: 'deny', message: `Not allowed in ${mode} mode: do not change files or run commands. Use the reading tools, then give your ${mode === 'plan' ? 'plan' : 'answer'}.` };
+		}
+		if (tool === 'ask_user_question' || tool === 'skill') return 'allow';
 		if (autoApprove || allowed.has(tool) || tool === 'mcp__ide__preview' || READS_ACCOUNT.test(tool)) return 'allow';
 		const answer = await ask({ type: 'permission', tool, input });
 		if (answer === 'always') allowed.add(tool);
-		return answer === 'deny' ? 'deny' : 'allow';
+		return answer === 'allow' || answer === 'always' ? 'allow' : 'deny';
 	});
 }
 
@@ -105,21 +155,24 @@ async function account() {
 		const session = await currentSession();
 		token = session.access_token;
 		send({ type: 'account', signedIn: true, email: session.email, tiers: TIERS, tier });
+		await Promise.all([handlers.sessions(), loadSkills()]);
 		await showUsage();
 	} catch (error) {
 		send({ type: 'account', signedIn: false, tiers: TIERS, tier, error: error instanceof NotSignedIn ? undefined : error.message });
 	}
 }
 
-async function run(text) {
+async function run(prompt) {
 	running = true;
+	mode = prompt.mode;
 	send({ type: 'busy', busy: true });
+	send(shown(prompt));
 	try {
 		token = (await currentSession()).access_token;
 		newTurn();
 		if (!agent) createAgent(false);
 		const current = agent;
-		for await (const event of current.run(text)) {
+		for await (const event of current.run(contentOf(prompt))) {
 			if (current !== agent) break;
 			if (event.type === 'error') send({ type: 'error', text: event.error?.message ?? String(event.error) });
 			else if (event.type === 'tool_result') send({ type: 'toolResult', id: event.toolCallId, text: String(event.result.content ?? '').slice(0, 4000), isError: event.result.isError });
@@ -135,9 +188,10 @@ async function run(text) {
 		if (next) {
 			queue.remove(next.id);
 			send({ type: 'delivered', id: next.id });
-			void run(next.content);
+			void run(queue.prompts.get(next.id));
 		} else {
 			showUsage().catch(() => {});
+			handlers.sessions().catch(() => {});
 			send({ type: 'busy', busy: false });
 		}
 	}
@@ -165,25 +219,38 @@ async function inlineEdit({ id, instruction, path, language, before, selection, 
 	} finally { inlineEdits.delete(id); }
 }
 
-const words = content => typeof content === 'string' ? content : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n');
+/** A saved conversation as the messages that drew it the first time. */
+function replay(transcript) {
+	return transcript.flatMap(entry => {
+		const { role, content } = entry;
+		const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content ?? [];
+		const text = blocks.filter(block => block.type === 'text').map(block => block.text).join('\n').replace(RULE, '').trim();
+		if (role === 'assistant') return [...text ? [{ type: 'text', text }] : [], ...(entry.tool_calls ?? []).map(call => { let input = {}; try { input = JSON.parse(call.function.arguments); } catch {} return { type: 'tool', id: call.id, name: call.function.name, input }; })];
+		if (role === 'tool') return [{ type: 'toolResult', id: entry.tool_call_id, text: text.slice(0, 4000), isError: /^(Error|Permission denied)\b/.test(text) }];
+		if (role !== 'user') return [];
+		const images = blocks.map(block => /^data:(image\/[\w+.-]+);base64,(.+)$/s.exec(block.image_url?.url ?? '')).filter(Boolean).map(([, type, data]) => ({ type, data }));
+		return text || images.length ? [{ type: 'user', text, images }] : [];
+	});
+}
 
 const handlers = {
 	account,
-	prompt: ({ text }) => {
-		if (!running) return run(text);
+	prompt: ({ text, images, mode: chosen }) => {
+		const prompt = { text, images: images ?? [], mode: Object.hasOwn(MODES, chosen) ? chosen : 'agent' };
+		if (!running) return run(prompt);
 		// Refused here because the server's refusal would end the run that is under way.
 		if (promptsLeft() - queue.size <= 0) { send({ type: 'returned', texts: [text] }); send({ type: 'notice', text: 'You have no prompts left today for another message. The current work continues.' }); return; }
-		send({ type: 'queued', id: queue.push(text), text });
+		send({ type: 'queued', id: queue.add(prompt), text });
 	},
 	unqueue: ({ id }) => { if (queue.remove(id)) send({ type: 'unqueued', id }); },
 	answer: ({ id, value }) => { waiting.get(id)?.(value); waiting.delete(id); },
 	inlineEdit,
 	cancelInlineEdit: ({ id }) => inlineEdits.get(id)?.abort(),
 	stop: () => {
-		for (const resolve of waiting.values()) resolve('deny');
+		for (const resolve of waiting.values()) resolve(undefined);
 		waiting.clear();
 		// The CLI's loop ends for good when aborted: the next message starts a new one on the saved conversation.
-		const undelivered = queue.list().map(message => message.content);
+		const undelivered = queue.list().map(message => queue.prompts.get(message.id).text);
 		queue = new PromptQueue();
 		if (undelivered.length) send({ type: 'returned', texts: undelivered, all: true });
 		agent?.abort();
@@ -193,14 +260,14 @@ const handlers = {
 	tier: ({ value }) => { if (TIERS.includes(value)) { tier = value; agent?.setTier(value); } },
 	autoApprove: ({ value }) => { autoApprove = value === true; },
 	newChat: () => { handlers.stop(); agent = undefined; sessionId = undefined; allowed.clear(); },
-	sessions: async () => send({ type: 'sessions', sessions: (await store.list()).filter(row => row.cwd === cwd).slice(0, 30).map(({ sessionId: id, title, updatedAt }) => ({ id, title, updatedAt })) }),
+	sessions: async () => send({ type: 'sessions', sessions: (await store.list()).filter(row => row.cwd === cwd).slice(0, 30).map(({ sessionId: id, title, updatedAt }) => ({ id, title: titleOf(title), updatedAt })) }),
 	open: async ({ id }) => {
 		handlers.newChat();
 		const row = await store.get(id);
 		if (!row || row.cwd !== cwd) return;
 		sessionId = id;
 		createAgent(true);
-		send({ type: 'history', messages: row.transcript.map(entry => ({ role: entry.message?.role ?? entry.role, text: words(entry.message?.content ?? entry.content) })).filter(entry => entry.text && (entry.role === 'user' || entry.role === 'assistant')) });
+		send({ type: 'history', events: replay(row.transcript), title: titleOf(row.title) });
 	},
 	signIn: async () => {
 		try { await login(); } catch (error) { send({ type: 'error', text: error.message }); }

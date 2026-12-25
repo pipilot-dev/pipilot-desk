@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
 const Changes = require('./changes.js');
+const ChatHost = require('./chat-host.js');
 const preview = require('./preview.js');
 
 exports.activate = context => {
@@ -18,8 +19,12 @@ exports.activate = context => {
 	let editId = 0;
 	let busy = false;
 	let engine;
-	let view;
-	const post = message => view?.webview.postMessage(message);
+	let tab;
+	const chat = new ChatHost(context.extensionUri, fromChat);
+	const post = message => chat.post(message);
+	const showChat = () => tab ? tab.reveal(undefined, false) : vscode.commands.executeCommand('pipilot.chat.focus');
+	// Beside the conversation when it fills the editor, so opening a file does not hide it.
+	const column = () => tab?.active ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active;
 	const autoApprove = () => vscode.workspace.getConfiguration('pipilot').get('autoApprove') === true;
 
 	function send(message) {
@@ -48,7 +53,7 @@ exports.activate = context => {
 	const reviewFile = async entry => {
 		if (!entry) return;
 		const after = entry.status === 'D' ? vscode.Uri.from({ scheme: 'pipilot-before', path: `/${entry.path}` }) : fileUri(entry.path);
-		await vscode.commands.executeCommand('vscode.diff', beforeUri(entry.path), after, `${path.basename(entry.path)} (PiPilot changes)`, { preview: false });
+		await vscode.commands.executeCommand('vscode.diff', beforeUri(entry.path), after, `${path.basename(entry.path)} (PiPilot changes)`, { preview: false, viewColumn: column() });
 	};
 	async function undo(file) {
 		const skipped = await changes.undo(file);
@@ -106,63 +111,131 @@ exports.activate = context => {
 			busy = message.busy;
 			if (!busy) showChanges();
 		}
-		if (message.type === 'permission') vscode.commands.executeCommand('pipilot.chat.focus');
+		if (message.type === 'history') { chat.reset(message.events, message.title); return; }
+		if (message.type === 'permission' || message.type === 'question') { if (![...chat.views].length || !tab?.visible) showChat(); }
 		post(message);
+	}
+
+	function useTab(panel) {
+		tab?.dispose();
+		tab = panel;
+		panel.iconPath = { light: vscode.Uri.joinPath(context.extensionUri, 'media/tab-light.svg'), dark: vscode.Uri.joinPath(context.extensionUri, 'media/tab-dark.svg') };
+		const attached = chat.attach(panel.webview, 'tab');
+		panel.onDidDispose(() => { attached.dispose(); if (tab === panel) tab = undefined; });
+	}
+
+	let files;
+	/** Project files and folders for the @ menu, the open ones first. */
+	async function findFiles(query) {
+		if (!root) return [];
+		if (!files) {
+			files = vscode.workspace.findFiles('**/*', '**/{node_modules,.git,dist,build,out,target,.next,.expo,.shipvo,vendor}/**', 8000).then(found => found.map(uri => path.relative(root, uri.fsPath).split(path.sep).join('/')));
+			// Read again for the next question: files come and go while the agent works.
+			setTimeout(() => { files = undefined; }, 15_000);
+		}
+		const all = await files;
+		const open = vscode.window.tabGroups.all.flatMap(group => group.tabs).map(({ input }) => input?.uri?.scheme === 'file' ? path.relative(root, input.uri.fsPath).split(path.sep).join('/') : undefined).filter(file => file && !file.startsWith('..'));
+		const folders = [...new Set(all.flatMap(file => file.split('/').slice(0, -1).map((_, i, parts) => `${parts.slice(0, i + 1).join('/')}/`)))];
+		const wanted = query.toLowerCase();
+		const score = file => {
+			const lower = file.toLowerCase();
+			const name = lower.replace(/\/$/, '').split('/').pop();
+			if (!wanted) return open.includes(file) ? 3 : lower.includes('/') ? 0.1 : 1;
+			if (name.startsWith(wanted)) return 4;
+			if (name.includes(wanted)) return 3;
+			if (lower.includes(wanted)) return 2;
+			let at = 0;
+			for (const letter of lower) if (letter === wanted[at]) at++;
+			return at === wanted.length ? 1 : 0;
+		};
+		return [...new Set([...open, ...all, ...folders])].map(file => ({ file, score: score(file) + (open.includes(file) ? 0.5 : 0) - file.length / 1000 })).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score).slice(0, 9).map(({ file }) => file);
+	}
+
+	async function pickImages(view) {
+		const picked = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Attach', filters: { Images: ['png', 'jpg', 'jpeg', 'webp', 'gif'] } });
+		for (const uri of picked ?? []) {
+			const type = { png: 'image/png', webp: 'image/webp', gif: 'image/gif' }[path.extname(uri.fsPath).slice(1).toLowerCase()] ?? 'image/jpeg';
+			view.webview.postMessage({ type: 'image', name: path.basename(uri.fsPath), url: `data:${type};base64,${Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('base64')}` });
+		}
+	}
+
+	async function insertCode(text) {
+		const editor = vscode.window.activeTextEditor ?? vscode.window.visibleTextEditors[0];
+		if (editor) await editor.edit(edit => edit.replace(editor.selection, text));
+		else await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ content: text }), column());
+	}
+
+	const selection = () => {
+		const editor = vscode.window.activeTextEditor ?? vscode.window.visibleTextEditors.find(visible => !visible.selection.isEmpty);
+		if (!editor || editor.selection.isEmpty) return;
+		const { selection: range, document } = editor;
+		return `@${vscode.workspace.asRelativePath(document.uri)} lines ${range.start.line + 1}-${range.end.line + 1}\n\`\`\`${document.languageId}\n${document.getText(range)}\n\`\`\`\n`;
+	};
+
+	async function fromChat(message, view) {
+		switch (message.type) {
+			case 'ready':
+				chat.open(view, { hasFolder: !!root, trusted: vscode.workspace.isTrusted, folder: root && path.basename(root) });
+				post({ type: 'autoApprove', value: autoApprove() });
+				if (!chat.state.account) send({ type: 'account' });
+				break;
+			case 'draft': chat.draft = { text: String(message.text), mode: message.mode }; break;
+			case 'files': view.webview.postMessage({ type: 'files', query: message.query, files: await findFiles(String(message.query)) }); break;
+			case 'pickImages': await pickImages(view); break;
+			case 'addSelection': {
+				const text = selection();
+				if (text) view.webview.postMessage({ type: 'quote', text });
+				else vscode.window.showInformationMessage('Select some code in the editor first.');
+				break;
+			}
+			case 'command': if (['pipilot.newChat', 'pipilot.preview', 'pipilot.openInTab', 'pipilot.openInSide', 'pipilot.signOut', 'workbench.action.files.openFolder', 'workbench.trust.manage'].includes(message.command)) vscode.commands.executeCommand(message.command); break;
+			case 'openExternal': if (/^https:\/\//.test(message.url)) vscode.env.openExternal(vscode.Uri.parse(message.url)); break;
+			case 'copy': vscode.env.clipboard.writeText(String(message.text)); break;
+			case 'insert': await insertCode(String(message.text)); break;
+			case 'openFile': {
+				const file = path.resolve(root, String(message.path));
+				if (file.startsWith(root + path.sep)) vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true, viewColumn: column() }).then(undefined, () => {});
+				break;
+			}
+			case 'autoApprove': vscode.workspace.getConfiguration('pipilot').update('autoApprove', message.value === true, vscode.ConfigurationTarget.Global); break;
+			case 'prompt':
+				chat.draft = { text: '', mode: message.mode };
+				// The agent reads files from disk: unsaved edits would be lost or overwritten.
+				await vscode.workspace.saveAll(false);
+				if (!busy) await changes?.begin().catch(error => output.appendLine(`Changes: ${error.message}`));
+				send({ type: 'prompt', text: String(message.text), images: message.images, mode: message.mode });
+				break;
+			case 'answer': post({ type: 'answered', id: message.id, value: message.value }); send(message); break;
+			// One tab per file: the native workbench has no multi-file diff.
+			case 'reviewAll': for (const entry of (changes?.files ?? []).slice(0, 12)) await reviewFile(entry); break;
+			case 'reviewFile': await reviewFile(changes?.files?.find(({ path: file }) => file === message.path)); break;
+			case 'keepChanges': await changes.keep(); showChanges(); break;
+			case 'undoChanges': if (!busy) await undo(message.path); break;
+			case 'account': case 'stop': case 'unqueue': case 'tier': case 'sessions': case 'open': case 'signIn': send(message); break;
+		}
 	}
 
 	context.subscriptions.push(
 		output,
 		vscode.window.registerWebviewViewProvider('pipilot.chat', {
-			resolveWebviewView(resolved) {
-				view = resolved;
-				const { webview } = resolved;
-				const media = vscode.Uri.joinPath(context.extensionUri, 'media');
-				const uri = name => webview.asWebviewUri(vscode.Uri.joinPath(media, name));
-				const nonce = crypto.randomBytes(16).toString('base64url');
-				webview.options = { enableScripts: true, localResourceRoots: [media] };
-				webview.onDidReceiveMessage(async message => {
-					switch (message.type) {
-						case 'ready':
-							post({ type: 'init', hasFolder: !!root, trusted: vscode.workspace.isTrusted, folder: root && path.basename(root), autoApprove: autoApprove() });
-							send({ type: 'account' });
-							break;
-						case 'openFolder': vscode.commands.executeCommand('workbench.action.files.openFolder'); break;
-						case 'trust': vscode.commands.executeCommand('workbench.trust.manage'); break;
-						case 'preview': vscode.commands.executeCommand('pipilot.preview'); break;
-						case 'openExternal': if (/^https:\/\//.test(message.url)) vscode.env.openExternal(vscode.Uri.parse(message.url)); break;
-						case 'copy': vscode.env.clipboard.writeText(String(message.text)); break;
-						case 'openFile': {
-							const file = path.resolve(root, String(message.path));
-							if (file.startsWith(root + path.sep)) vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true }).then(undefined, () => {});
-							break;
-						}
-						case 'autoApprove': vscode.workspace.getConfiguration('pipilot').update('autoApprove', message.value === true, vscode.ConfigurationTarget.Global); break;
-						case 'prompt':
-							// The agent reads files from disk: unsaved edits would be lost or overwritten.
-							await vscode.workspace.saveAll(false);
-							if (!busy) await changes?.begin().catch(error => output.appendLine(`Changes: ${error.message}`));
-							send({ type: 'prompt', text: String(message.text) });
-							break;
-						// One tab per file: the native workbench has no multi-file diff.
-						case 'reviewAll': for (const entry of (changes?.files ?? []).slice(0, 12)) await reviewFile(entry); break;
-						case 'reviewFile': await reviewFile(changes?.files?.find(({ path: file }) => file === message.path)); break;
-						case 'keepChanges': await changes.keep(); showChanges(); break;
-						case 'undoChanges': if (!busy) await undo(message.path); break;
-						case 'account': case 'answer': case 'stop': case 'unqueue': case 'tier': case 'newChat': case 'sessions': case 'open': case 'signIn': case 'signOut': send(message); break;
-					}
-				});
-				resolved.onDidDispose(() => { if (view === resolved) view = undefined; });
-				webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource}; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'"><link rel="stylesheet" href="${uri('chat.css')}"></head><body data-logo="${uri('logo.svg')}"><div id="app"></div><script nonce="${nonce}" src="${uri('chat.js')}"></script></body></html>`;
-			},
+			resolveWebviewView(view) { const attached = chat.attach(view.webview, 'side'); view.onDidDispose(() => attached.dispose()); },
 		}, { webviewOptions: { retainContextWhenHidden: true } }),
+		vscode.window.registerWebviewPanelSerializer('pipilot.chatTab', { deserializeWebviewPanel: async panel => useTab(panel) }),
+		vscode.commands.registerCommand('pipilot.openInTab', () => {
+			if (tab) { tab.reveal(); return; }
+			useTab(vscode.window.createWebviewPanel('pipilot.chatTab', 'PiPilot', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true }));
+			// The same conversation twice on one screen helps nobody.
+			vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar');
+		}),
+		vscode.commands.registerCommand('pipilot.openInSide', () => { tab?.dispose(); vscode.commands.executeCommand('pipilot.chat.focus'); }),
 		vscode.workspace.onDidGrantWorkspaceTrust(() => { post({ type: 'trusted' }); send({ type: 'account' }); }),
 		vscode.workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('pipilot.autoApprove')) { if (engine) send({ type: 'autoApprove', value: autoApprove() }); post({ type: 'autoApprove', value: autoApprove() }); } }),
 		vscode.workspace.registerTextDocumentContentProvider('pipilot-before', { provideTextDocumentContent: uri => uri.query ? changes.before(uri.path.slice(1)) : '' }),
 		vscode.commands.registerCommand('pipilot.edit', editSelection),
-		vscode.commands.registerCommand('pipilot.newChat', () => { send({ type: 'newChat' }); post({ type: 'cleared' }); vscode.commands.executeCommand('pipilot.chat.focus'); }),
-		vscode.commands.registerCommand('pipilot.history', () => send({ type: 'sessions' })),
+		vscode.commands.registerCommand('pipilot.newChat', () => { send({ type: 'newChat' }); chat.reset(); showChat(); }),
+		vscode.commands.registerCommand('pipilot.history', async () => { await showChat(); send({ type: 'sessions' }); post({ type: 'showHistory' }); }),
 		vscode.commands.registerCommand('pipilot.signIn', () => send({ type: 'signIn' })),
-		vscode.commands.registerCommand('pipilot.signOut', () => { send({ type: 'signOut' }); post({ type: 'cleared' }); }),
+		vscode.commands.registerCommand('pipilot.signOut', () => { send({ type: 'signOut' }); chat.reset(); }),
 		vscode.commands.registerCommand('pipilot.stopPreviews', preview.stopAll),
 		vscode.commands.registerCommand('pipilot.preview', async target => {
 			if (!root) { vscode.window.showInformationMessage('Open a project folder first.'); return; }
@@ -171,14 +244,15 @@ exports.activate = context => {
 			if (chosen) await preview.open(root, chosen).catch(error => output.appendLine(error.message));
 		}),
 		vscode.commands.registerCommand('pipilot.addSelection', async () => {
-			const editor = vscode.window.activeTextEditor;
-			if (!editor || editor.selection.isEmpty) return;
-			await vscode.commands.executeCommand('pipilot.chat.focus');
-			const { selection, document } = editor;
-			post({ type: 'quote', text: `${vscode.workspace.asRelativePath(document.uri)}:${selection.start.line + 1}-${selection.end.line + 1}\n\`\`\`\n${document.getText(selection)}\n\`\`\`\n` });
+			const text = selection();
+			if (!text) return;
+			await showChat();
+			post({ type: 'quote', text });
 		}),
 		{ dispose: () => { preview.stopAll(); const child = engine; engine = undefined; child?.kill(); } },
 	);
+	// A preview is not brought back when the project opens again, so neither is the empty split it was in.
+	for (const group of vscode.window.tabGroups.all) if (!group.tabs.length && vscode.window.tabGroups.all.length > 1) vscode.window.tabGroups.close(group).then(undefined, () => {});
 	// A project opens with the chat beside the code the first time; after that the layout is the person's.
 	if (!context.workspaceState.get('introduced')) {
 		context.workspaceState.update('introduced', true);

@@ -286,7 +286,7 @@ fn the_stores_follow_the_setting(cx: &mut TestAppContext) {
     workbench.update(cx, |workbench, cx| {
         let ids = |workbench: &Workbench| workbench.stores.enabled().map(|store| store.id.clone()).collect::<Vec<_>>();
         workbench.stores = workbench.configured_stores();
-        assert_eq!(ids(workbench), ["open-vsx", "zed-community"]);
+        assert_eq!(ids(workbench), ["open-vsx"]);
         let update = GalleryExtension { id: "a.yaml".into(), store: "open-vsx".into(), ..GalleryExtension::default() };
         workbench.extensions_viewlet.gallery.insert(update.id.clone(), update);
         let stores = json!([
@@ -297,8 +297,8 @@ fn the_stores_follow_the_setting(cx: &mut TestAppContext) {
         let before = workbench.model_creation_options();
         let change = workbench.settings.lock().unwrap().update_value(exthost::stores::SETTING, Some(&stores), config::service::Target::User, None, &[]).unwrap();
         workbench.configuration_changed(&change, before, cx);
-        assert_eq!(ids(workbench), ["zed-community", "mirror"]);
-        assert_eq!(workbench.stores.all().len(), 3);
+        assert_eq!(ids(workbench), ["mirror"]);
+        assert_eq!(workbench.stores.all().len(), 2);
         assert!(workbench.extensions_viewlet.gallery.is_empty());
 
         let before = workbench.model_creation_options();

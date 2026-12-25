@@ -103,22 +103,25 @@ fn stores_setting(workbench: &gpui::Entity<Workbench>, cx: &mut gpui::VisualTest
     inspected.user_local.value.unwrap_or_default()
 }
 
+fn zed_community() -> serde_json::Value {
+    json!({ "id": "zed-community", "name": "Zed Community", "type": "zed", "url": "https://github.com/zed-industries/extensions", "verify": "none" })
+}
+
 fn gallery() -> String {
     serve_gallery(vec![("redhat.toml".into(), gallery_entry("redhat.toml", &[], &[]))])
 }
 
 /// The product's Open VSX moved to `open_vsx`, and the user's Mirror at `mirror`.
 fn both(open_vsx: String, mirror: String) -> serde_json::Value {
-    json!([{ "id": "open-vsx", "url": open_vsx }, { "id": "mirror", "name": "Mirror", "type": "vscode", "url": mirror }, { "id": "zed-community", "enabled": false }])
+    json!([{ "id": "open-vsx", "url": open_vsx }, { "id": "mirror", "name": "Mirror", "type": "vscode", "url": mirror }])
 }
 
-/// The bundled Zed index can be searched without a configured registry.
+/// The bundled Zed index can be searched once a person adds its store.
 #[gpui::test]
 fn public_zed_catalog_searches_without_settings(cx: &mut gpui::TestAppContext) {
-    let (_fixture, workbench, cx) = workbench_on_stores("public-zed", serde_json::Value::Null, cx);
+    let (_fixture, workbench, cx) = workbench_on_stores("public-zed", json!([zed_community()]), cx);
     search(&workbench, cx, "@store:zed-community Catppuccin");
     assert!(rows(&workbench, cx).contains(&("zed.catppuccin".into(), "catppuccin · Zed Community".into())));
-    assert!(stores_setting(&workbench, cx).is_null());
 }
 
 /// A search lists every enabled store's results in one view, each row naming its store; `@store:` and Filter > Store
@@ -160,7 +163,7 @@ fn an_unreachable_store_has_an_error_row_and_retry_asks_it_again(cx: &mut gpui::
 /// With every store disabled a search says so and offers Manage Stores; an `@store:` of a disabled store finds nothing.
 #[gpui::test]
 fn no_enabled_store_offers_manage_stores(cx: &mut gpui::TestAppContext) {
-    let (_fixture, workbench, cx) = workbench_on_stores("none", json!([{ "id": "open-vsx", "enabled": false }, { "id": "zed-community", "enabled": false }]), cx);
+    let (_fixture, workbench, cx) = workbench_on_stores("none", json!([{ "id": "open-vsx", "enabled": false }]), cx);
     let message = |workbench: &Workbench| (workbench.extensions_viewlet.panes[0].no_stores, workbench.extensions_viewlet.panes[0].message.as_ref().map(|(_, message)| message.clone()));
     search(&workbench, cx, "toml");
     assert_eq!(workbench.read_with(cx, |workbench, _| message(workbench)), (true, Some(super::super::extensions_view::NO_STORES.to_owned())));
@@ -195,7 +198,7 @@ fn move_store(workbench: &gpui::Entity<Workbench>, cx: &mut gpui::VisualTestCont
 /// Priority changes apply on acceptance, survive a later toggle and leave product URLs and verification inherited.
 #[gpui::test]
 fn product_store_priority_is_staged_and_survives_toggling(cx: &mut gpui::TestAppContext) {
-    let (_fixture, workbench, cx) = workbench_on_stores("priority", serde_json::Value::Null, cx);
+    let (_fixture, workbench, cx) = workbench_on_stores("priority", json!([zed_community()]), cx);
     let open = |cx: &mut gpui::VisualTestContext| {
         workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command(MANAGE_STORES, Vec::new(), window, cx)));
         cx.run_until_parked();
@@ -214,15 +217,15 @@ fn product_store_priority_is_staged_and_survives_toggling(cx: &mut gpui::TestApp
         workbench.hide_quick_input_by_id(input.id, window, cx);
     });
     cx.run_until_parked();
-    assert!(stores_setting(&workbench, cx).is_null());
+    assert_eq!(stores_setting(&workbench, cx), json!([zed_community()]));
     open(cx);
     workbench.update_in(cx, |workbench, window, cx| drop(workbench.with_current_quick_input(window, cx, |input| input.set_selected_items(&[1]))));
     move_store(&workbench, cx, "Open VSX", "Move Down");
     workbench.update_in(cx, |workbench, window, cx| drop(workbench.with_current_quick_input(window, cx, |input| input.accept_from_ui())));
     cx.run_until_parked();
-    assert_eq!(stores_setting(&workbench, cx), json!([{ "id": "zed-community" }, { "id": "open-vsx", "enabled": false }]));
+    assert_eq!(stores_setting(&workbench, cx), json!([zed_community(), { "id": "open-vsx", "enabled": false }]));
     accept_manage_stores(&workbench, cx, &[0, 1]);
-    assert_eq!(stores_setting(&workbench, cx), json!([{ "id": "zed-community" }, { "id": "open-vsx" }]));
+    assert_eq!(stores_setting(&workbench, cx), json!([zed_community(), { "id": "open-vsx" }]));
     workbench.read_with(cx, |workbench, _| {
         let stores = workbench.configured_stores();
         assert_eq!(stores.enabled().map(|store| store.id.as_str()).collect::<Vec<_>>(), ["zed-community", "open-vsx"]);
@@ -330,7 +333,7 @@ fn removing_a_store_with_installed_extensions_asks_first(cx: &mut gpui::TestAppC
     });
     assert_eq!(dialog, ("Remove the store 'Mirror'?".into(), Some("1 extension of this profile installed from it stays installed and won't update.".into())));
     cx.run_until_parked();
-    assert_eq!(stores_setting(&workbench, cx).as_array().unwrap().iter().map(|store| store["id"].clone()).collect::<Vec<_>>(), [json!("open-vsx"), json!("zed-community")]);
+    assert_eq!(stores_setting(&workbench, cx).as_array().unwrap().iter().map(|store| store["id"].clone()).collect::<Vec<_>>(), [json!("open-vsx")]);
 }
 
 /// Add Store... with `url`: the URL step, the probe, the name step with `name` typed, and the confirmation's message
@@ -653,7 +656,6 @@ fn static_registry_updates_wait_for_startup_but_a_manual_check_does_not(cx: &mut
     let (url, pin, requests) = exthost::stores::test_support::counted_theme_registry("themes", "1.0.0");
     let stores = json!([
         {"id":"open-vsx","url":gallery()},
-        {"id":"zed-community","enabled":false},
         {"id":"themes","type":"static","url":url,"publicKey":pin}
     ]);
     let (fixture, workbench, cx) = workbench_on_stores("theme-startup", stores, cx);
@@ -688,7 +690,6 @@ fn workspace_recommendations_do_not_fetch_the_index_during_startup(cx: &mut gpui
     let (url, pin, requests) = exthost::stores::test_support::counted_theme_registry("themes", "1.0.0");
     let stores = json!([
         {"id":"open-vsx","enabled":false},
-        {"id":"zed-community","enabled":false},
         {"id":"themes","type":"static","url":url,"publicKey":pin}
     ]);
     let (fixture, workbench, cx) = workbench_on_stores("theme-recommendations", stores, cx);
@@ -717,7 +718,6 @@ fn a_local_theme_keeps_store_priority_and_updates_from_its_details(cx: &mut gpui
     let other = serve_gallery(vec![("rscode.theme".into(), gallery_entry("rscode.theme", &[], &[]))]);
     let stores = json!([
         {"id":"open-vsx","enabled":false},
-        {"id":"zed-community","enabled":false},
         {"id":"themes","type":"static","url":url,"publicKey":pin},
         {"id":"mirror","type":"vscode","url":other}
     ]);
@@ -759,7 +759,6 @@ fn an_eager_extension_does_not_probe_a_static_store_for_missing_dependencies_at_
     let (url, pin, requests) = exthost::stores::test_support::counted_theme_registry("themes", "1.0.0");
     let stores = json!([
         {"id":"open-vsx","enabled":false},
-        {"id":"zed-community","enabled":false},
         {"id":"themes","type":"static","url":url,"publicKey":pin}
     ]);
     let (fixture, workbench, cx) = workbench_on_stores("theme-dependency", stores, cx);
