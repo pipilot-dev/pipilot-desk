@@ -9,7 +9,7 @@
 	"engines": { "vscode": "^1.120.0" },
 	"categories": ["Other"],
 	"main": "./extension.js",
-	"activationEvents": ["onStartupFinished"],
+	"activationEvents": ["onStartupFinished", "onWebviewPanel:pipilot.chatTab"],
 	"capabilities": { "untrustedWorkspaces": { "supported": "limited", "description": "The agent and previews run code from the folder, so they start once you trust it." } },
 	"contributes": {
 		"viewsContainers": { "secondarySidebar": [{ "id": "pipilot", "title": "PiPilot", "icon": "media/mark.svg" }] },
@@ -17,6 +17,8 @@
 		"commands": [
 			{ "command": "pipilot.newChat", "title": "New Chat", "category": "PiPilot", "icon": "$(add)" },
 			{ "command": "pipilot.history", "title": "Chat History", "category": "PiPilot", "icon": "$(history)" },
+			{ "command": "pipilot.openInTab", "title": "Open Chat as Editor Tab", "category": "PiPilot", "icon": "$(link-external)" },
+			{ "command": "pipilot.openInSide", "title": "Move Chat to Side Panel", "category": "PiPilot" },
 			{ "command": "pipilot.preview", "title": "Open Preview", "category": "PiPilot", "icon": "$(device-mobile)" },
 			{ "command": "pipilot.stopPreviews", "title": "Stop Previews", "category": "PiPilot" },
 			{ "command": "pipilot.edit", "title": "Edit with PiPilot", "category": "PiPilot" },
@@ -28,6 +30,7 @@
 			"view/title": [
 				{ "command": "pipilot.newChat", "when": "view == pipilot.chat", "group": "navigation@1" },
 				{ "command": "pipilot.history", "when": "view == pipilot.chat", "group": "navigation@2" },
+				{ "command": "pipilot.openInTab", "when": "view == pipilot.chat", "group": "navigation@3" },
 				{ "command": "pipilot.signOut", "when": "view == pipilot.chat", "group": "2_account" }
 			],
 			"editor/title": [{ "command": "pipilot.preview", "group": "navigation@1" }],
@@ -35,6 +38,7 @@
 		},
 		"keybindings": [
 			{ "command": "pipilot.edit", "key": "ctrl+i", "mac": "cmd+i", "when": "editorTextFocus && !editorReadonly" },
+			{ "command": "pipilot.openInTab", "key": "ctrl+shift+l", "mac": "cmd+shift+l", "when": "!editorTextFocus || !editorHasSelection" },
 			{ "command": "pipilot.chat.focus", "key": "ctrl+l", "mac": "cmd+l" },
 			{ "command": "pipilot.addSelection", "key": "ctrl+l", "mac": "cmd+l", "when": "editorTextFocus && editorHasSelection" }
 		],

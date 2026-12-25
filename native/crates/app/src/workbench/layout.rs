@@ -144,11 +144,11 @@ pub struct PartSizes {
 }
 
 impl PartSizes {
-    /// `LayoutStateModel.load`: the side bar takes a quarter of the window up to 300, the secondary one (the PiPilot chat) a third up to 380, the panel a third of its height
+    /// `LayoutStateModel.load`: the side bar takes a quarter of the window up to 300, the secondary one (the PiPilot chat) over a third up to 500, the panel a third of its height
     /// at the top or bottom and a quarter of its width on a side.
     pub fn defaults(window_width: f32, window_height: f32, panel: Position) -> Self {
         let panel = if panel.is_horizontal() { window_height / 3. } else { window_width / 4. };
-        PartSizes { side_bar: (window_width / 4.).min(300.), panel, auxiliary_bar: (window_width / 3.).min(380.) }
+        PartSizes { side_bar: (window_width / 4.).min(300.), panel, auxiliary_bar: (window_width / 2.8).min(500.) }
     }
 }
 

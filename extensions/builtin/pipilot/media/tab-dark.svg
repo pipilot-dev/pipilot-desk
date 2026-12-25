@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs><mask id="ppm" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+    <path fill="#fff" d="M100 6H412C438 6 444 30 468 38C498 48 506 72 506 102V410C506 440 498 464 468 474C444 482 438 506 412 506H100C74 506 68 482 44 474C14 464 6 440 6 410V102C6 72 14 48 44 38C68 30 74 6 100 6Z"/>
+    <path fill="#000" stroke="#fff" stroke-width="12" stroke-linejoin="round" fill-rule="evenodd" d="M128 392V176C128 130 160 98 206 98H310C358 98 394 132 394 180V280C394 326 360 358 316 358H214V384C214 396 206 404 194 404H140C132 404 128 400 128 392Z M214 268V214C214 194 226 180 246 180H280C300 180 312 194 312 214V244C312 258 302 268 288 268Z"/>
+    <path fill="none" stroke="#fff" stroke-width="38" stroke-linecap="round" d="M222 256C300 258 368 214 424 128"/>
+    <path fill="none" stroke="#000" stroke-width="20" stroke-linecap="round" d="M222 256C300 258 368 214 424 128"/>
+    <path fill="#000" stroke="#fff" stroke-width="10" stroke-linejoin="round" d="M474 62L462 162L443 126L424 108L376 98Z"/>
+  </mask></defs>
+  <rect width="512" height="512" fill="#c5c0b6" mask="url(#ppm)"/>
+</svg>

@@ -344,6 +344,8 @@ impl Workbench {
         let Some((group, tabs)) = closes.pop_front() else { return Outcome::Ready(Ok(Value::Bool(all_closed))) };
         let indices: Vec<_> = tabs.iter().filter_map(|&tab| self.close_tab_index(group, tab)).collect();
         if indices.is_empty() {
+            // A group with no editors closes at once (editorGroupView.ts `closeAllEditors`).
+            self.close_group_if_empty(group);
             return self.close_in_each_group(closes, all_closed, window, cx);
         }
         self.focus_group(group, window, cx);
