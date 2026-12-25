@@ -3,6 +3,7 @@
 Build apps by describing them, and edit every line yourself when you want to. PiPilot IDE is a native desktop code editor with the PiPilot agent beside your code and live previews of the web, phone and desktop apps you make.
 
 - **An agent that does the work.** It reads your project, edits files, runs commands and checks its own result in the preview. It asks before it changes anything unless you tell it not to.
+- **A chat with room to work.** Beside your code or as a full editor tab. Agent, Plan and Ask modes, `@` for files, `/` for commands and your project's skills, images, follow-ups while it works, and every change shown as a diff.
 - **Previews in the editor.** iPhone, Android, Windows, macOS, Linux and the browser. Phone and desktop previews run through [Shipvo](https://shipvo.dev).
 - **One account.** Sign in with the PiPilot account you already have. The same plan and daily prompts apply here, on the web and on WhatsApp.
 - **A real editor.** Language support, debugging, Git, terminals, search, settings, keyboard shortcuts and extensions from Open VSX, drawn natively in Rust instead of in a browser window.

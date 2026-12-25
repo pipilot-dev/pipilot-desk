@@ -47,6 +47,15 @@ export function shipsFetchedFile(path: string, target: string): boolean {
 	return !/\.(ts|map)$/.test(path) && (!module || module[1] === target);
 }
 
+/** Whether a file of an npm package or a built-in extension ships: not what only a compiler or a debugger reads, nor the
+ * `tsc` command. TypeScript's own `lib.*.d.ts` are what its language service reads, so those stay. */
+export function shipsPackageFile(path: string): boolean {
+	const file = path.replaceAll('\\', '/');
+	if (/\/typescript\/lib\/(_?tsc\.js|typescript\.d\.ts|tsserverlibrary\.d\.ts)$/.test(file) || /\/node_modules\/@types\/./.test(file)) return false;
+	if (/\/(typescript\/lib|tsrs)\/[^/]+\.d\.ts$/.test(file)) return true;
+	return !/\.([cm]?ts|map|tsbuildinfo|h|hpp|cc|cpp|gyp|gypi|orig)$/.test(file) && !/\/codicons\/dist\/codicon\.html$/.test(file) && !/\/extensions\/[^/]+\/(test-?[wW]orkspace)(\/|$)/.test(file);
+}
+
 /**
  * The port's built-ins (port/notes.md "Built-in extensions"): its own in extensions/builtin, then `fetchedBuiltinNames`
  * fetched for `target` (VS Code's target platform name, darwin-arm64) into native/target.
