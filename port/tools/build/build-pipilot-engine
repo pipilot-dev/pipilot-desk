@@ -1,0 +1,41 @@
+#!/usr/bin/env bun
+// Bundles extensions/pipilot-engine (the @pipilot/cli agent loop) into extensions/builtin/pipilot/engine.js, which the
+// app's own Bun runs. Run by build-exthost, so every package has it.
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
+
+const source = join(import.meta.dir, '../../../extensions/pipilot-engine');
+await Bun.$`bun install --frozen-lockfile --omit=optional --ignore-scripts --silent`.cwd(source);
+// The CLI's agent takes no extra tools or instructions; these edits add them. A CLI update that moves them fails the build.
+const edits: [RegExp, string, string][] = [
+	[/PiPilotAgent\.js$/, 'mcpServers: { ...mcp.servers, pipilot:', 'mcpServers: { ...mcp.servers, ...this.opts.mcpServers, pipilot:'],
+	[/PiPilotAgent\.js$/, "headers: { 'x-pp-sdk': '1' },", "headers: this.opts.headers ?? { 'x-pp-sdk': '1' },"],
+	[/PiPilotAgent\.js$/, 'includePartialMessages: true,', 'includePartialMessages: true, messageQueue: this.opts.messageQueue,'],
+	// The MCP client copies its headers once; ours change when the session is refreshed.
+	[/anyclaude-sdk[/\\]dist[/\\]mcp[/\\]client\.js$/, 'this.headers = { ...(config.headers ?? {}) };', 'this.headers = config.headers ?? {};'],
+	[/PiPilotAgent\.js$/, 'appendSystemPrompt: SYSTEM_ADDENDUM,', 'appendSystemPrompt: SYSTEM_ADDENDUM + (this.opts.addendum ?? ""),'],
+];
+const result = await Bun.build({
+	entrypoints: [join(source, 'main.mjs')],
+	target: 'bun',
+	minify: { whitespace: true, syntax: true },
+	// Optional: the OS keychain addon, and browser-only storage the agent never opens here.
+	external: ['@napi-rs/keyring', 'dexie'],
+	plugins: [{
+		name: 'ide-options',
+		setup(builder) {
+			builder.onLoad({ filter: /(PiPilotAgent|[/\\]mcp[/\\]client)\.js$/ }, async args => {
+				let contents = await Bun.file(args.path).text();
+				for (const [, from, to] of edits.filter(([file]) => file.test(args.path))) {
+					if (contents.split(from).length !== 2) throw new Error(`${args.path}: expected once: ${from}`);
+					contents = contents.replace(from, to);
+				}
+				return { contents, loader: 'js' };
+			});
+		},
+	}],
+});
+if (!result.success) throw new AggregateError(result.logs, 'bundling the PiPilot engine failed');
+const out = join(import.meta.dir, '../../../extensions/builtin/pipilot/engine.js');
+await Bun.write(out, result.outputs[0]);
+console.log(`engine.js: ${(statSync(out).size / 1e6).toFixed(1)} MB`);
