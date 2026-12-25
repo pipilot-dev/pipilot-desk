@@ -299,7 +299,7 @@
 		row('question', '/ask', 'Ask without changing anything', () => { setText(''); setMode('ask'); }),
 		row('search', '/review', 'Review my changes for bugs', () => setText('Review the uncommitted changes in this project for bugs, security problems and anything unfinished. List what you find, most serious first.')),
 		row('check', '/test', 'Write and run tests', () => setText('Write tests for the code I changed most recently, run them, and fix what fails.')),
-		row('phone', '/preview', 'Open the app beside the chat', () => { setText(''); command('pipilot.preview'); }),
+		row('phone', '/preview', 'Open the app in a tab', () => { setText(''); command('pipilot.preview'); }),
 		row('clock', '/history', 'Earlier chats', () => { setText(''); post({ type: 'sessions' }); showHistory(); }),
 		row(inTab ? 'side' : 'tab', inTab ? '/side' : '/tab', inTab ? 'Move the chat to the side panel' : 'Open the chat as an editor tab', () => { setText(''); command(inTab ? 'pipilot.openInSide' : 'pipilot.openInTab'); }),
 		...state.skills.map(({ name, description }) => row('spark', `/${name}`, description, () => setText(`/${name} `))),

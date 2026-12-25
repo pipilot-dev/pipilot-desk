@@ -117,8 +117,9 @@ fn the_product_stores_are_the_setting_default() {
     assert!(problems.is_empty());
     assert_eq!(ids(stores.enabled()), ["open-vsx"]);
     let gallery = stores.get("open-vsx").unwrap();
-    let (changed, warning) = changed_store(gallery, &json!({"url":"https://other.example"}));
-    assert!(!changed.enabled && warning.is_some());
+    let catalog = Store { origin: Origin::Product, ..zed_store(zed::CATALOG_URL) };
+    let (changed, warning) = changed_store(&catalog, &json!({"url":"https://other.example"}));
+    assert!(!changed.enabled && warning.is_some(), "an unsigned catalog's exception stays with its URL");
     let (disabled, _) = changed_store(gallery, &json!({"enabled":false}));
     assert!(Stores::new(vec![disabled], VERSION).installable_extension("redhat.yaml", None, false, Some(&gallery.id)).is_err());
     assert_eq!(stores.get("open-vsx").unwrap().origin, Origin::Product);

@@ -88,11 +88,11 @@ const escape = text => text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;'
 async function open(root, target) {
 	const key = `${target}:${root}`;
 	const current = running.get(key);
-	if (current) { current.panel.reveal(undefined, true); return current.started; }
+	if (current) { current.panel.reveal(); return current.started; }
 	// Shipvo keeps one run per project: a second phone or window replaces the first.
 	if (target !== 'web') for (const [other, entry] of running) if (other.endsWith(`:${root}`) && !other.startsWith('web:')) entry.panel.dispose();
 	const { label } = TARGETS[target];
-	const panel = vscode.window.createWebviewPanel('pipilot.preview', label, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true }, { enableScripts: true, retainContextWhenHidden: true });
+	const panel = vscode.window.createWebviewPanel('pipilot.preview', label, { viewColumn: vscode.ViewColumn.Active, preserveFocus: true }, { enableScripts: true, retainContextWhenHidden: true });
 	const entry = { panel };
 	running.set(key, entry);
 	let closed = false;
@@ -118,5 +118,7 @@ async function pick(root) {
 	if (targets.length === 1) return targets[0];
 	return (await vscode.window.showQuickPick(targets.map(target => ({ label: `$(${TARGETS[target].icon}) ${TARGETS[target].label}`, target })), { placeHolder: 'Preview on' }))?.target;
 }
+/** The preview the person is looking at, if any. */
+const shown = () => [...running.values()].find(({ panel }) => panel.visible)?.panel;
 const stopAll = () => { for (const { panel } of [...running.values()]) panel.dispose(); };
-module.exports = { open, pick, stopAll, targetsFor, TARGETS, setOutput: channel => { output = channel; } };
+module.exports = { open, pick, shown, stopAll, targetsFor, TARGETS, setOutput: channel => { output = channel; } };
