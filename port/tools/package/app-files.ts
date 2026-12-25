@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempDisposableSync, readdirSync, read
 import { isBuiltin } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { fetchedBuiltins, inertPackages, ownBuiltins, packageDirs, shippedBuiltins, shipsFetchedFile, treeSitterLanguages } from './shipped-files.ts';
+import { fetchedBuiltins, inertPackages, ownBuiltins, packageDirs, shippedBuiltins, shipsFetchedFile, shipsPackageFile, treeSitterLanguages } from './shipped-files.ts';
 import { bundleClient, copyTsrs } from '../tsrs/package.ts';
 import { vscodeSrc } from '../lib/vscode-src.ts';
 
@@ -60,7 +60,7 @@ export async function copyAppFiles(app: string, extensionsDir: string, platform:
 	const gypIntermediates = /[/\\]build[/\\]Release[/\\](obj\.target|\.deps)([/\\]|$)/;
 	// node-gyp-build's prebuilds of other targets, which package-windows refuses as foreign binaries.
 	const otherPrebuild = new RegExp(`[/\\\\]prebuilds[/\\\\](?!${platform}-${arch}([/\\\\]|$))[^/\\\\]+`);
-	const shipped = (source: string) => !otherPlatform.test(source) && !gypIntermediates.test(source) && (platform !== 'win32' || !otherPrebuild.test(source));
+	const shipped = (source: string) => shipsPackageFile(source) && !otherPlatform.test(source) && !gypIntermediates.test(source) && (platform !== 'win32' || !otherPrebuild.test(source));
 	// The packages `names` resolved from `source` and their dependencies, reachable from `root`'s node_modules;
 	// returns name -> copied path.
 	const install = (source: string, names: string[], root: string) => {
@@ -121,7 +121,7 @@ export async function copyAppFiles(app: string, extensionsDir: string, platform:
 	const skipped = /(^|[/\\])(src|test|tests|node_modules|\.vscode)([/\\]|$)|\.(ts|map)$/;
 	for (const extension of [...shippedBuiltins(extensionsDir), ...ownBuiltins(join(app, 'product.json'), extensionsDir)]) {
 		const target = join(app, 'extensions', basename(extension));
-		cpSync(extension, target, { recursive: true, filter: source => !skipped.test(relative(extension, source)) });
+		cpSync(extension, target, { recursive: true, filter: source => !skipped.test(relative(extension, source)) && shipsPackageFile(source) });
 		for (const dir of packageDirs(target)) {
 			linkLoadedDependencies(join(extension, dir), join(target, dir));
 		}

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { distributionBuiltins, fetchedBuiltinNames, ownBuiltins, shipsFetchedFile } from './shipped-files.ts';
+import { distributionBuiltins, fetchedBuiltinNames, ownBuiltins, shipsFetchedFile, shipsPackageFile } from './shipped-files.ts';
 
 test("a package ships upstream's built-in extensions and the port's", () => {
 	const tmp = mkdtempSync(join(tmpdir(), 'builtins-'));
@@ -81,4 +81,13 @@ test('the packaged product selects the offline theme even when the checkout has 
 		rmSync(root, { recursive: true, force: true });
 		rmSync(sample, { recursive: true, force: true });
 	}
+});
+
+test('packages ship what runs, not what a compiler or debugger reads', () => {
+	const pnpm = '/v/node_modules/.pnpm/p@1/node_modules/';
+	for (const file of ['zod/index.js', 'typescript/lib/lib.dom.d.ts', 'typescript/lib/typescript.js', 'kerberos/build/Release/kerberos.node', 'p/LICENSE']) expect(shipsPackageFile(pnpm + file)).toBe(true);
+	for (const file of ['zod/src/index.ts', 'zod/index.d.mts', 'p/index.js.map', 'typescript/lib/_tsc.js', 'typescript/lib/typescript.d.ts', '@types/node/index.js', 'node-addon-api/napi-inl.h']) expect(shipsPackageFile(pnpm + file)).toBe(false);
+	expect(shipsPackageFile('/v/extensions/emmet/test-workspace/a.css')).toBe(false);
+	expect(shipsPackageFile('/v/extensions/typescript-language-features/tsrs/lib.dom.d.ts')).toBe(true);
+	expect(shipsPackageFile('C:\\v\\node_modules\\typescript\\lib\\lib.es5.d.ts')).toBe(true);
 });
