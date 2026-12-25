@@ -23,8 +23,8 @@ exports.activate = context => {
 	const chat = new ChatHost(context.extensionUri, fromChat);
 	const post = message => chat.post(message);
 	const showChat = () => tab ? tab.reveal(undefined, false) : vscode.commands.executeCommand('pipilot.chat.focus');
-	// Beside the conversation when it fills the editor, so opening a file does not hide it.
-	const column = () => tab?.active ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active;
+	// The preview that the chat's tab covered to ask something: it comes back once that is answered.
+	let covered;
 	const autoApprove = () => vscode.workspace.getConfiguration('pipilot').get('autoApprove') === true;
 
 	function send(message) {
@@ -53,7 +53,7 @@ exports.activate = context => {
 	const reviewFile = async entry => {
 		if (!entry) return;
 		const after = entry.status === 'D' ? vscode.Uri.from({ scheme: 'pipilot-before', path: `/${entry.path}` }) : fileUri(entry.path);
-		await vscode.commands.executeCommand('vscode.diff', beforeUri(entry.path), after, `${path.basename(entry.path)} (PiPilot changes)`, { preview: false, viewColumn: column() });
+		await vscode.commands.executeCommand('vscode.diff', beforeUri(entry.path), after, `${path.basename(entry.path)} (PiPilot changes)`, { preview: false });
 	};
 	async function undo(file) {
 		const skipped = await changes.undo(file);
@@ -110,9 +110,11 @@ exports.activate = context => {
 		if (message.type === 'busy') {
 			busy = message.busy;
 			if (!busy) showChanges();
+			// Finished behind another tab: mark this one. A moment later, as the agent may have just switched tabs.
+			if (!busy) setTimeout(() => { if (tab && !busy && !tab.visible) tab.title = '● PiPilot'; }, 600);
 		}
 		if (message.type === 'history') { chat.reset(message.events, message.title); return; }
-		if (message.type === 'permission' || message.type === 'question') { if (![...chat.views].length || !tab?.visible) showChat(); }
+		if (message.type === 'permission' || message.type === 'question') { if (tab && !tab.visible) covered = preview.shown(); if (!tab?.visible) showChat(); }
 		post(message);
 	}
 
@@ -121,6 +123,7 @@ exports.activate = context => {
 		tab = panel;
 		panel.iconPath = { light: vscode.Uri.joinPath(context.extensionUri, 'media/tab-light.svg'), dark: vscode.Uri.joinPath(context.extensionUri, 'media/tab-dark.svg') };
 		const attached = chat.attach(panel.webview, 'tab');
+		panel.onDidChangeViewState(() => { if (panel.visible) panel.title = 'PiPilot'; });
 		panel.onDidDispose(() => { attached.dispose(); if (tab === panel) tab = undefined; });
 	}
 
@@ -162,7 +165,7 @@ exports.activate = context => {
 	async function insertCode(text) {
 		const editor = vscode.window.activeTextEditor ?? vscode.window.visibleTextEditors[0];
 		if (editor) await editor.edit(edit => edit.replace(editor.selection, text));
-		else await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ content: text }), column());
+		else await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ content: text }));
 	}
 
 	const selection = () => {
@@ -194,7 +197,7 @@ exports.activate = context => {
 			case 'insert': await insertCode(String(message.text)); break;
 			case 'openFile': {
 				const file = path.resolve(root, String(message.path));
-				if (file.startsWith(root + path.sep)) vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true, viewColumn: column() }).then(undefined, () => {});
+				if (file.startsWith(root + path.sep)) vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true }).then(undefined, () => {});
 				break;
 			}
 			case 'autoApprove': vscode.workspace.getConfiguration('pipilot').update('autoApprove', message.value === true, vscode.ConfigurationTarget.Global); break;
@@ -205,7 +208,7 @@ exports.activate = context => {
 				if (!busy) await changes?.begin().catch(error => output.appendLine(`Changes: ${error.message}`));
 				send({ type: 'prompt', text: String(message.text), images: message.images, mode: message.mode });
 				break;
-			case 'answer': post({ type: 'answered', id: message.id, value: message.value }); send(message); break;
+			case 'answer': post({ type: 'answered', id: message.id, value: message.value }); send(message); covered?.reveal(); covered = undefined; break;
 			// One tab per file: the native workbench has no multi-file diff.
 			case 'reviewAll': for (const entry of (changes?.files ?? []).slice(0, 12)) await reviewFile(entry); break;
 			case 'reviewFile': await reviewFile(changes?.files?.find(({ path: file }) => file === message.path)); break;
@@ -251,8 +254,6 @@ exports.activate = context => {
 		}),
 		{ dispose: () => { preview.stopAll(); const child = engine; engine = undefined; child?.kill(); } },
 	);
-	// A preview is not brought back when the project opens again, so neither is the empty split it was in.
-	for (const group of vscode.window.tabGroups.all) if (!group.tabs.length && vscode.window.tabGroups.all.length > 1) vscode.window.tabGroups.close(group).then(undefined, () => {});
 	// A project opens with the chat beside the code the first time; after that the layout is the person's.
 	if (!context.workspaceState.get('introduced')) {
 		context.workspaceState.update('introduced', true);
