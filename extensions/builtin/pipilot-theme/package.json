@@ -1,0 +1,42 @@
+{
+	"name": "pipilot-theme",
+	"displayName": "PiPilot Theme",
+	"description": "PiPilot Dark and PiPilot Light, and the default look of PiPilot.",
+	"version": "1.0.0",
+	"publisher": "pipilot",
+	"author": { "name": "pipilot-dev", "url": "https://github.com/pipilot-dev" },
+	"license": "Apache-2.0",
+	"engines": {
+		"vscode": "*"
+	},
+	"categories": [
+		"Themes"
+	],
+	"contributes": {
+		"themes": [
+			{
+				"id": "PiPilot Dark",
+				"label": "PiPilot Dark",
+				"uiTheme": "vs-dark",
+				"path": "./themes/pipilot-dark.json"
+			},
+			{
+				"id": "PiPilot Light",
+				"label": "PiPilot Light",
+				"uiTheme": "vs",
+				"path": "./themes/pipilot-light.json"
+			}
+		],
+		"configurationDefaults": {
+			"workbench.colorTheme": "PiPilot Dark",
+			"workbench.preferredDarkColorTheme": "PiPilot Dark",
+			"workbench.preferredLightColorTheme": "PiPilot Light",
+			"workbench.startupEditor": "none",
+			"workbench.layoutControl.enabled": false,
+			"editor.minimap.enabled": false,
+			"breadcrumbs.enabled": false,
+			"extensions.ignoreRecommendations": true,
+			"editor.smoothScrolling": true
+		}
+	}
+}

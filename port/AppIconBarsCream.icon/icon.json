@@ -1,0 +1,1 @@
+{ "fill" : { "automatic-gradient" : "srgb:0.92157,0.37255,0.01569,1.00000" }, "groups" : [ { "layers" : [ { "glass" : false, "name" : "body", "image-name" : "body.svg" } ], "shadow" : { "kind" : "neutral", "opacity" : 0.5 }, "translucency" : { "enabled" : false, "value" : 0 } } ], "supported-platforms" : { "squares" : "shared" } }

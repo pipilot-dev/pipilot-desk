@@ -1,0 +1,48 @@
+{
+	"name": "pipilot",
+	"displayName": "PiPilot",
+	"description": "The PiPilot agent, and phone, desktop and web previews.",
+	"version": "1.0.0",
+	"publisher": "pipilot",
+	"author": { "name": "pipilot-dev", "url": "https://github.com/pipilot-dev" },
+	"license": "Apache-2.0",
+	"engines": { "vscode": "^1.120.0" },
+	"categories": ["Other"],
+	"main": "./extension.js",
+	"activationEvents": ["onStartupFinished"],
+	"capabilities": { "untrustedWorkspaces": { "supported": "limited", "description": "The agent and previews run code from the folder, so they start once you trust it." } },
+	"contributes": {
+		"viewsContainers": { "secondarySidebar": [{ "id": "pipilot", "title": "PiPilot", "icon": "media/mark.svg" }] },
+		"views": { "pipilot": [{ "type": "webview", "id": "pipilot.chat", "name": "PiPilot", "icon": "media/mark.svg" }] },
+		"commands": [
+			{ "command": "pipilot.newChat", "title": "New Chat", "category": "PiPilot", "icon": "$(add)" },
+			{ "command": "pipilot.history", "title": "Chat History", "category": "PiPilot", "icon": "$(history)" },
+			{ "command": "pipilot.preview", "title": "Open Preview", "category": "PiPilot", "icon": "$(device-mobile)" },
+			{ "command": "pipilot.stopPreviews", "title": "Stop Previews", "category": "PiPilot" },
+			{ "command": "pipilot.edit", "title": "Edit with PiPilot", "category": "PiPilot" },
+			{ "command": "pipilot.addSelection", "title": "Add Selection to Chat", "category": "PiPilot" },
+			{ "command": "pipilot.signIn", "title": "Sign In", "category": "PiPilot" },
+			{ "command": "pipilot.signOut", "title": "Sign Out", "category": "PiPilot" }
+		],
+		"menus": {
+			"view/title": [
+				{ "command": "pipilot.newChat", "when": "view == pipilot.chat", "group": "navigation@1" },
+				{ "command": "pipilot.history", "when": "view == pipilot.chat", "group": "navigation@2" },
+				{ "command": "pipilot.signOut", "when": "view == pipilot.chat", "group": "2_account" }
+			],
+			"editor/title": [{ "command": "pipilot.preview", "group": "navigation@1" }],
+			"editor/context": [{ "command": "pipilot.edit", "when": "editorTextFocus && !editorReadonly", "group": "1_modification@8" }, { "command": "pipilot.addSelection", "when": "editorHasSelection", "group": "1_modification@9" }]
+		},
+		"keybindings": [
+			{ "command": "pipilot.edit", "key": "ctrl+i", "mac": "cmd+i", "when": "editorTextFocus && !editorReadonly" },
+			{ "command": "pipilot.chat.focus", "key": "ctrl+l", "mac": "cmd+l" },
+			{ "command": "pipilot.addSelection", "key": "ctrl+l", "mac": "cmd+l", "when": "editorTextFocus && editorHasSelection" }
+		],
+		"configuration": {
+			"title": "PiPilot",
+			"properties": {
+				"pipilot.autoApprove": { "type": "boolean", "default": false, "scope": "application", "description": "Let the agent edit files and run commands without asking first." }
+			}
+		}
+	}
+}

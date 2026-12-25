@@ -1,0 +1,33 @@
+# PiPilot IDE
+
+Build apps by describing them, and edit every line yourself when you want to. PiPilot IDE is a native desktop code editor with the PiPilot agent beside your code and live previews of the web, phone and desktop apps you make.
+
+- **An agent that does the work.** It reads your project, edits files, runs commands and checks its own result in the preview. It asks before it changes anything unless you tell it not to.
+- **Previews in the editor.** iPhone, Android, Windows, macOS, Linux and the browser. Phone and desktop previews run through [Shipvo](https://shipvo.dev).
+- **One account.** Sign in with the PiPilot account you already have. The same plan and daily prompts apply here, on the web and on WhatsApp.
+- **A real editor.** Language support, debugging, Git, terminals, search, settings, keyboard shortcuts and extensions from Open VSX, drawn natively in Rust instead of in a browser window.
+
+## Download
+
+Releases are at [pipilot-desk/releases](https://github.com/pipilot-dev/pipilot-desk/releases). The app updates itself from there and from nowhere else.
+
+Previews need [Node.js](https://nodejs.org) 22 or later. The agent needs nothing installed.
+
+## Where things are
+
+| Part | Folder |
+| --- | --- |
+| The app: windows, editor, terminal | `native/` (Rust, GPUI) |
+| The PiPilot chat and previews | `extensions/builtin/pipilot/` |
+| The agent process behind the chat | `extensions/pipilot-engine/` |
+| Colours and default settings | `extensions/builtin/pipilot-theme/` |
+| Names, links and the update address | `port/product.json` |
+| Build, packaging and release tools | `port/tools/`, `.github/workflows/release.yml` |
+
+To build it, see [CONTRIBUTING.md](CONTRIBUTING.md). To publish a version, see [Releasing](CONTRIBUTING.md#releasing).
+
+## Credits
+
+PiPilot IDE is a modified version of [RSCode](https://github.com/rokartur/rscode) by Artur Rok (Apache License 2.0), which is derived from [Visual Studio Code](https://github.com/microsoft/vscode) by Microsoft (MIT License). It is not made or endorsed by either. [NOTICE.txt](NOTICE.txt) has the full notices.
+
+Licensed under the [Apache License 2.0](LICENSE.txt).
