@@ -13,9 +13,21 @@
 	"activationEvents": ["onStartupFinished", "onWebviewPanel:pipilot.chatTab"],
 	"capabilities": { "untrustedWorkspaces": { "supported": "limited", "description": "The agent and previews run code from the folder, so they start once you trust it." } },
 	"contributes": {
-		"viewsContainers": { "secondarySidebar": [{ "id": "pipilot", "title": "PiPilot", "icon": "media/mark.svg" }] },
-		"views": { "pipilot": [{ "type": "webview", "id": "pipilot.chat", "name": "PiPilot", "icon": "media/mark.svg" }] },
+		"viewsContainers": { "activitybar": [{ "id": "pipilot-cloud", "title": "Cloud Agents", "icon": "media/cloud.svg" }], "secondarySidebar": [{ "id": "pipilot", "title": "PiPilot", "icon": "media/mark.svg" }] },
+		"views": { "pipilot": [{ "type": "webview", "id": "pipilot.chat", "name": "PiPilot", "icon": "media/mark.svg" }], "pipilot-cloud": [{ "id": "pipilot.cloudRuns", "name": "Cloud Agents", "icon": "media/cloud.svg" }] },
+		"viewsWelcome": [
+			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == unknown", "contents": "Connecting to PiPilot." },
+			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == signedOut", "contents": "Sign in to let PiPilot go on working in the cloud when this computer is off.\n[Sign In](command:pipilot.signIn)" },
+			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == unavailable", "contents": "The PiPilot cloud cannot be reached right now.\n[Try Again](command:pipilot.cloud.refresh)" },
+			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == plan", "contents": "Cloud agents are not part of your plan yet." },
+			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == ready", "contents": "Nothing is running in the cloud.\nSend this project and its chat there, close your computer, and bring the changes back when you return.\n[Continue in the Cloud](command:pipilot.cloud.start)" }
+		],
 		"commands": [
+			{ "command": "pipilot.cloud.start", "title": "Continue in the Cloud", "category": "PiPilot", "icon": "$(cloud-upload)", "enablement": "pipilot.cloud == ready" },
+			{ "command": "pipilot.cloud.refresh", "title": "Refresh Cloud Agents", "category": "PiPilot", "icon": "$(refresh)" },
+			{ "command": "pipilot.cloud.open", "title": "Open Cloud Chat", "category": "PiPilot", "icon": "$(comment-discussion)" },
+			{ "command": "pipilot.cloud.bringBack", "title": "Bring Changes Back", "category": "PiPilot", "icon": "$(cloud-download)" },
+			{ "command": "pipilot.cloud.delete", "title": "Delete from the Cloud", "category": "PiPilot", "icon": "$(trash)" },
 			{ "command": "pipilot.newChat", "title": "New Chat", "category": "PiPilot", "icon": "$(add)" },
 			{ "command": "pipilot.history", "title": "Chat History", "category": "PiPilot", "icon": "$(history)" },
 			{ "command": "pipilot.openInTab", "title": "Open Chat as Editor Tab", "category": "PiPilot", "icon": "$(link-external)" },
@@ -48,7 +60,13 @@
 				{ "command": "pipilot.newChat", "when": "view == pipilot.chat", "group": "navigation@1" },
 				{ "command": "pipilot.history", "when": "view == pipilot.chat", "group": "navigation@2" },
 				{ "command": "pipilot.openInTab", "when": "view == pipilot.chat", "group": "navigation@3" },
-				{ "command": "pipilot.signOut", "when": "view == pipilot.chat", "group": "2_account" }
+				{ "command": "pipilot.signOut", "when": "view == pipilot.chat", "group": "2_account" },
+				{ "command": "pipilot.cloud.start", "when": "view == pipilot.cloudRuns && pipilot.cloud == ready", "group": "navigation@1" },
+				{ "command": "pipilot.cloud.refresh", "when": "view == pipilot.cloudRuns", "group": "navigation@2" }
+			],
+			"view/item/context": [
+				{ "command": "pipilot.cloud.bringBack", "when": "view == pipilot.cloudRuns && viewItem =~ /^here/", "group": "inline@1" },
+				{ "command": "pipilot.cloud.delete", "when": "view == pipilot.cloudRuns", "group": "inline@2" }
 			],
 			"titleBar": [
 				{ "command": "pipilot.browser", "group": "navigation@1" },

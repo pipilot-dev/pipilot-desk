@@ -20,6 +20,7 @@ Find the row of the code you are about to change and read its file before the fi
 | `app/src/terminal.rs`, `app/src/terminal`, `ghostty_vt`: the pty, the screen, shell integration | [terminal.md](terminal.md) |
 | `app/src/webview.rs`, `app/src/webview`: the native web view, its messages and resources | [webviews.md](webviews.md) |
 | `app/src/computer.rs`, `app/src/computer`: PiPilot's use of other apps | [computer-use.md](computer-use.md) |
+| `extensions/builtin/pipilot/cloud.js`, `bundle.js`, `archive.js`, `extensions/pipilot-engine/cloud-run.mjs`: work that goes on in the cloud | [cloud-agents.md](cloud-agents.md) |
 | `files`, `search`, `app/src/explorer.rs`: disk access, watchers, globs, ripgrep | [files-and-search.md](files-and-search.md) |
 | `config`, `storage`, `app/src/keybindings`, `app/src/user_data_profile.rs`: settings, storage, profiles, keybinding tables | [settings-and-storage.md](settings-and-storage.md) |
 | `app/src/debug.rs`, `app/src/debug`: debug sessions, adapters, breakpoints | [debug.md](debug.md) |

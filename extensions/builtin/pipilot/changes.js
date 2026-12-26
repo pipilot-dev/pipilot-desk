@@ -26,7 +26,7 @@ module.exports = class Changes {
 		}
 		// Ignored files (node_modules, builds, .env where it is ignored) are left out, as in the project's own Git.
 		fs.mkdirSync(path.join(this.dir, 'info'), { recursive: true });
-		fs.writeFileSync(path.join(this.dir, 'info/exclude'), 'node_modules/\n.git/\n.shipvo/\n.env\n.env.*\n');
+		fs.writeFileSync(path.join(this.dir, 'info/exclude'), 'node_modules/\n.git/\n.shipvo/\n.env\n.env.*\n!.env.example\n!.env.sample\n!.env.template\n');
 		await this.git(['add', '-A', '--ignore-errors', '.']);
 		return (await this.git(['write-tree'])).trim();
 	}
@@ -43,6 +43,23 @@ module.exports = class Changes {
 			return this.files = files;
 		});
 	}
+	/** Records the folder for a run in the cloud and holds on to it until `forget`: what comes back is compared with it. */
+	snapshot(name) {
+		return this.next(async () => {
+			const tree = await this.tree();
+			const commit = (await this.git(['-c', 'user.name=PiPilot', '-c', 'user.email=ide@localhost', 'commit-tree', '-m', name, tree])).trim();
+			await this.git(['update-ref', `refs/cloud/${name}`, commit]);
+			const files = (await this.git(['ls-tree', '-r', '-l', '-z', tree])).split('\0').filter(Boolean).map(line => {
+				const [, mode, type, , size, file] = /^(\d+) (\w+) (\w+) +(\S+)\t(.*)$/s.exec(line);
+				return { path: file, size: Number(size) || 0, link: mode === '120000', run: mode === '100755', module: type === 'commit' };
+			});
+			return { tree, files };
+		});
+	}
+	/** A file as `snapshot` recorded it, or undefined when there was none. */
+	recorded(name, file) { return this.git(['cat-file', 'blob', `refs/cloud/${name}:${file}`], 'buffer').catch(() => undefined); }
+	rename(from, to) { return this.next(async () => { await this.git(['update-ref', `refs/cloud/${to}`, `refs/cloud/${from}`]); await this.git(['update-ref', '-d', `refs/cloud/${from}`]); }); }
+	forget(name) { return this.next(() => this.git(['update-ref', '-d', `refs/cloud/${name}`]).catch(() => {})); }
 	before(file) { return this.git(['show', `${this.base}:${file}`]).catch(() => ''); }
 	keep() { return this.next(async () => { this.base = undefined; this.files = []; }); }
 	/** Puts the files back. One the person edited after the agent finished is left alone and returned. */

@@ -59,7 +59,7 @@ const EXPLAIN: &str = "Explain how this project is put together and where to sta
 impl Chat {
     // ---- Menus -------------------------------------------------------------------------------------------------------
 
-    fn rows(&self, kind: MenuKind, query: &str) -> Vec<Row> {
+    pub(super) fn rows(&self, kind: MenuKind, query: &str) -> Vec<Row> {
         match kind {
             MenuKind::Mode => Mode::ALL.into_iter().map(|mode| row(mode_words(mode).0, mode.label(), mode_words(mode).1, self.mode == mode, act(move |chat, _, cx| chat.set_mode(mode, cx)))).collect(),
             MenuKind::Tier => self
@@ -81,7 +81,7 @@ impl Chat {
             ],
             MenuKind::Add => {
                 let on = self.facts.computer;
-                vec![
+                let mut rows = vec![
                     row("image", "Image", "Or paste one", false, act(|chat, _, cx| chat.post(json!({ "type": "pickImages" }), cx))),
                     row("at", "File or folder", "Or type @", false, act(|chat, _, cx| chat.edit_field(FieldId::Message, cx, |field| {
                         let gap = field.before().chars().next_back().is_some_and(|c| !c.is_whitespace());
@@ -90,7 +90,11 @@ impl Chat {
                     row("code", "Selected code", "", false, act(|chat, _, cx| chat.post(json!({ "type": "addSelection" }), cx))),
                     row("phone", "Open a preview", "", false, act(|chat, _, cx| chat.command("pipilot.preview", cx))),
                     row("computer", "Computer use", if on { "On: click to turn off" } else { "Off: let PiPilot use other apps" }, on, act(move |chat, _, cx| chat.post(json!({ "type": "computerUse", "value": !on }), cx))),
-                ]
+                ];
+                if self.can_go_to_cloud() {
+                    rows.push(row("cloud", "Continue in the cloud", "Close your laptop", false, act(|chat, _, cx| chat.go_to_cloud(cx))));
+                }
+                rows
             }
             MenuKind::Commands => {
                 fn clear(chat: &mut Chat, cx: &mut Context<Chat>) {
@@ -119,6 +123,12 @@ impl Chat {
                     })),
                     if self.tab { row("side", "/side", "Move the chat to the side panel", false, command("pipilot.openInSide")) } else { row("tab", "/tab", "Open the chat as an editor tab", false, command("pipilot.openInTab")) },
                 ];
+                if self.can_go_to_cloud() {
+                    rows.insert(5, row("cloud", "/cloud", "Continue in the cloud", false, act(|chat, _, cx| {
+                        clear(chat, cx);
+                        chat.go_to_cloud(cx);
+                    })));
+                }
                 rows.extend(self.facts.skills.iter().map(|(name, description)| {
                     let words = format!("/{name} ");
                     row("spark", format!("/{name}"), description.clone(), false, act(move |chat, _, cx| chat.set_message(words.clone(), cx)))
@@ -130,6 +140,10 @@ impl Chat {
             }
             MenuKind::Files => Vec::new(),
         }
+    }
+
+    pub(super) fn can_go_to_cloud(&self) -> bool {
+        self.facts.cloud && self.facts.run.is_none()
     }
 
     fn open_menu(&mut self, kind: MenuKind, rows: Vec<Row>, cx: &mut Context<Self>) {
@@ -277,8 +291,10 @@ impl Chat {
 
     fn composer(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let narrow = self.width.get() < px(430.);
+        let there = self.in_cloud();
         let hint: SharedString = match (self.busy, narrow) {
             (true, _) => "Add a follow-up".into(),
+            _ if there => "Message PiPilot in the cloud".into(),
             (_, true) => mode_words(self.mode).2.into(),
             _ => format!("{}  ·  @ files  / commands", mode_words(self.mode).2).into(),
         };
@@ -308,10 +324,11 @@ impl Chat {
                     .child(icon("chevron", 12., faint))
                     .on_click(cx.listener(|chat, _, window, cx| chat.toggle_menu(MenuKind::Mode, window, cx))),
             )
-            .children((!self.facts.tiers.is_empty()).then(|| {
+            .children((!self.facts.tiers.is_empty() && !there).then(|| {
                 self.pill("tier", format!("Model: {tier_name}")).children(tier_menu).child(tier_name.clone()).child(icon("chevron", 12., faint)).on_click(cx.listener(|chat, _, window, cx| chat.toggle_menu(MenuKind::Tier, window, cx)))
             }))
-            .children((!special).then(|| {
+            // In the cloud the model is chosen when it goes there, and there is nobody to ask.
+            .children((!special && !there).then(|| {
                 let color = if free { ember } else { soft };
                 self.pill("auto", if free { "Runs freely" } else { "Asks first" })
                     .text_color(color)
@@ -670,6 +687,58 @@ impl Chat {
         Some(tray)
     }
 
+    /// The run in the cloud: what it is doing, and the way there or back.
+    fn cloud(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let run = self.facts.run.as_ref()?;
+        let (state, color) = match run.status.as_str() {
+            "uploading" | "starting" => ("Starting in the cloud", self.ink.ember),
+            "working" => ("Working in the cloud", self.ink.ember),
+            "waiting" => ("Waiting for you", self.ink.ember),
+            "idle" | "finished" => ("Done in the cloud", self.ink.good),
+            "failed" => ("Ended early", self.ink.bad),
+            _ => ("Stopped", self.ink.soft),
+        };
+        let time = (run.minutes > 0).then(|| match (run.minutes / 60, run.minutes % 60) {
+            (0, minutes) => format!("{minutes} min"),
+            (hours, 0) => format!("{hours} h"),
+            (hours, minutes) => format!("{hours} h {minutes} min"),
+        });
+        // The conversation shows what it asks; from elsewhere the strip has to say it.
+        let about = if run.shown && run.status != "failed" { None } else { Some(if run.note.is_empty() { run.name.clone() } else { run.note.clone() }) };
+        let line = [time, about.filter(|about| !about.is_empty())].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
+        let button = |id: &'static str, label: &'static str, message: &'static str| {
+            let lift = self.ink.lift;
+            self.ink
+                .button(id, label)
+                .flex_none()
+                .px(px(10.))
+                .py(px(3.))
+                .rounded(px(8.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(self.ink.ember)
+                .debug_selector(|| "cloud-act".into())
+                .hover(move |style| style.bg(lift))
+                .child(label)
+                .on_click(cx.listener(move |chat, _, _, cx| chat.post(json!({ "type": message }), cx)))
+        };
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(9.))
+            .pl(px(12.))
+            .pr(px(6.))
+            .py(px(5.))
+            .child(icon("cloud", 16., color))
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(state))
+            .child(div().flex_1().min_w_0().truncate().text_size(px(14.)).text_color(self.ink.faint).child(line));
+        let row = match &run.busy {
+            Some(busy) => row.child(div().flex_none().px(px(10.)).py(px(3.)).text_color(self.ink.soft).child(busy.clone())),
+            None if run.shown => row.child(button("cloud-back", "Bring changes back", "cloudBack")),
+            None => row.child(button("cloud-open", "Open", "cloudOpen")),
+        };
+        Some(self.tray().child(row))
+    }
+
     fn queue(&self, cx: &mut Context<Self>) -> Option<Div> {
         let line = self.ink.line;
         (!self.facts.queued.is_empty()).then(|| {
@@ -916,7 +985,7 @@ impl Chat {
 
     fn dock(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let mut stack = div().flex().flex_col().gap(px(8.));
-        let above = [self.asks(window, cx), self.todos(cx), self.changes(cx), self.queue(cx)];
+        let above = [self.asks(window, cx), self.todos(cx), self.changes(cx), self.queue(cx), self.cloud(cx)];
         let any = above.iter().any(Option::is_some);
         for part in above.into_iter().flatten() {
             stack = stack.child(part);

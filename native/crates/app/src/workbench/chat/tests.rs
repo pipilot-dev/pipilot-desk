@@ -319,6 +319,40 @@ fn no_text_disappears_into_its_background(cx: &mut TestAppContext) {
     }
 }
 
+/// What is written goes to the cloud with the chat, and leaves the message box only once it got there.
+#[gpui::test]
+fn a_chat_goes_to_the_cloud_and_back(cx: &mut TestAppContext) {
+    let (_, chat, sent, cx) = open(cx);
+    let labels = |cx: &mut VisualTestContext| chat.read_with(cx, |chat, _| [MenuKind::Add, MenuKind::Commands].map(|kind| chat.rows(kind, "").iter().filter(|row| row.glyph == "cloud").count()));
+    assert_eq!(labels(cx), [0, 0], "not offered without the plan");
+    tell(&chat, &[json!({ "type": "cloud", "allowed": true })], cx);
+    assert_eq!(labels(cx), [1, 1]);
+    chat.update_in(cx, |chat, window, cx| {
+        chat.set_message("Make it blue".into(), cx);
+        let rows = chat.rows(MenuKind::Add, "");
+        (rows.last().unwrap().act.clone())(chat, window, cx);
+    });
+    assert!(sent.borrow().iter().any(|message| message["type"] == "cloudStart" && message["text"] == "Make it blue" && message["mode"] == "agent"));
+    chat.read_with(cx, |chat, _| assert_eq!(chat.message.input.value, "Make it blue"));
+    let run = |status: &str, shown: bool| json!({ "type": "cloud", "allowed": true, "run": { "status": status, "name": "Make it blue", "minutes": 72, "waitingFor": "Which blue?", "shown": shown } });
+    tell(&chat, &[run("working", true), json!({ "type": "taken" })], cx);
+    chat.read_with(cx, |chat, _| {
+        assert_eq!(chat.message.input.value, "");
+        assert!(chat.in_cloud() && !chat.can_go_to_cloud());
+    });
+    for (status, shown, does) in [("working", true, "cloudBack"), ("waiting", false, "cloudOpen"), ("idle", true, "cloudBack"), ("failed", false, "cloudOpen"), ("something new", true, "cloudBack")] {
+        // Drawn at every width; the last leaves room beside the side bar for the press.
+        for width in [260., 420., 1200.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            tell(&chat, &[run(status, shown)], cx);
+        }
+        sent.borrow_mut().clear();
+        let place = cx.debug_bounds("cloud-act").expect("the run is in view").center();
+        cx.simulate_click(place, Modifiers::default());
+        assert!(sent.borrow().iter().any(|message| message["type"] == does), "{status}");
+    }
+}
+
 /// An input method's keys are its own until it commits, and only then does Enter send.
 #[gpui::test]
 fn composes_with_an_input_method(cx: &mut TestAppContext) {

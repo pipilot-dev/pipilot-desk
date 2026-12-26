@@ -3,7 +3,7 @@
 
 // The events that make up the conversation; the rest is state, of which only the latest counts.
 const STORY = new Set(['user', 'text', 'tool', 'toolResult', 'permission', 'question', 'answered', 'error', 'notice', 'end']);
-const STATE = new Set(['account', 'usage', 'skills', 'sessions', 'changes', 'autoApprove', 'computerUse', 'signInUrl', 'title']);
+const STATE = new Set(['account', 'usage', 'skills', 'sessions', 'changes', 'autoApprove', 'computerUse', 'signInUrl', 'title', 'cloud']);
 
 module.exports = class ChatHost {
 	constructor(onMessage) {
@@ -32,7 +32,8 @@ module.exports = class ChatHost {
 	}
 
 	post(message) {
-		const now = Date.now();
+		// A run in the cloud tells when it happened.
+		const now = message.at ?? Date.now();
 		if (message.type === 'busy') {
 			if (message.busy && !this.busy) this.since = now;
 			if (!message.busy && this.busy) this.post({ type: 'end', ms: now - this.since });

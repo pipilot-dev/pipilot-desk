@@ -87,6 +87,20 @@ struct Changed {
     status: String,
 }
 
+/// The run in the cloud that belongs to this folder.
+#[derive(Clone, Default)]
+struct CloudRun {
+    status: String,
+    name: String,
+    minutes: i64,
+    /// What it asks, or why it ended.
+    note: String,
+    /// Whether this chat is its conversation, rather than the one on this computer.
+    shown: bool,
+    /// What the IDE does with it right now.
+    busy: Option<String>,
+}
+
 /// What the extension said about the project and the account.
 #[derive(Default)]
 struct Facts {
@@ -106,6 +120,9 @@ struct Facts {
     title: Option<String>,
     changed: Vec<Changed>,
     queued: Vec<Waiting>,
+    /// Whether the plan has cloud agents.
+    cloud: bool,
+    run: Option<CloudRun>,
 }
 
 pub(super) struct Chat {
@@ -258,6 +275,19 @@ impl Chat {
             "usage" => self.facts.usage = message["usage"].clone(),
             "skills" => self.facts.skills = list_of(&message["skills"]).map(|skill| (text(&skill["name"]), text(&skill["description"]))).collect(),
             "sessions" => self.facts.sessions = list_of(&message["sessions"]).map(|row| Session { id: row["id"].clone(), title: text(&row["title"]), updated: row["updatedAt"].as_f64().unwrap_or_default() }).collect(),
+            "cloud" => {
+                self.facts.cloud = message["allowed"] == true;
+                self.facts.run = message["run"].is_object().then(|| {
+                    let run = &message["run"];
+                    let note = if run["status"] == "waiting" { &run["waitingFor"] } else { &run["error"] };
+                    CloudRun { status: text(&run["status"]), name: text(&run["name"]), minutes: run["minutes"].as_f64().unwrap_or_default().round() as i64, note: text(note), shown: run["shown"] == true, busy: run["busy"].as_str().map(str::to_owned) }
+                });
+            }
+            "taken" => {
+                self.message.clear();
+                self.pictures.clear();
+                self.saving = None;
+            }
             "showHistory" => self.show_history(cx),
             "computerUse" => self.facts.computer = message["value"] == true,
             "autoApprove" => self.facts.runs_freely = message["value"] == true,
@@ -403,8 +433,21 @@ impl Chat {
         !self.message.input.value.trim().is_empty() || !self.pictures.is_empty()
     }
 
+    fn images(&self) -> Vec<Value> {
+        self.pictures.iter().map(|picture| json!({ "type": "image/jpeg", "data": picture.data })).collect()
+    }
+
+    /// What is written goes along, and stays here until the extension says it was taken.
+    fn go_to_cloud(&self, cx: &mut Context<Self>) {
+        self.post(json!({ "type": "cloudStart", "text": self.message.input.value, "mode": self.mode.id(), "images": self.images() }), cx);
+    }
+
+    fn in_cloud(&self) -> bool {
+        self.facts.run.as_ref().is_some_and(|run| run.shown)
+    }
+
     fn send(&self, words: &str, cx: &mut Context<Self>) {
-        let images: Vec<Value> = self.pictures.iter().map(|picture| json!({ "type": "image/jpeg", "data": picture.data })).collect();
+        let images = self.images();
         self.post(json!({ "type": "prompt", "text": words, "mode": self.mode.id(), "images": images }), cx);
     }
 
