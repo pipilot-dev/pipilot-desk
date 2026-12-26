@@ -1,25 +1,72 @@
-/* The browser tab: colours come from the theme, so it fits any of them. */
+/* The browser tab's toolbar and own pages: colours come from the theme, so it fits any of them. */
 *{box-sizing:border-box}[hidden]{display:none!important}
 html,body{height:100%;margin:0;padding:0;overflow:hidden}
-body{display:flex;flex-direction:column;background:var(--vscode-editor-background);color:var(--vscode-foreground);font:14px/1.5 var(--vscode-font-family)}
-button,input{font:inherit;color:inherit}
+body{--line:var(--vscode-widget-border,var(--vscode-panel-border));--quiet:var(--vscode-descriptionForeground);display:flex;flex-direction:column;background:var(--vscode-editor-background);color:var(--vscode-foreground);font:14px/1.5 var(--vscode-font-family)}
+button,input{font:inherit;color:inherit}button{cursor:pointer}
 :focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:1px}
-header{display:flex;align-items:center;gap:4px;padding:7px 10px;border-bottom:1px solid var(--vscode-widget-border,var(--vscode-panel-border))}
-header button{width:32px;height:32px;flex:none;border:0;border-radius:8px;background:none;display:grid;place-items:center;cursor:pointer;opacity:.8}
-header button:hover{background:var(--vscode-toolbar-hoverBackground);opacity:1}
-header button[aria-pressed=true]{background:var(--vscode-toolbar-activeBackground,var(--vscode-toolbar-hoverBackground));color:var(--vscode-textLink-foreground);opacity:1}
-form{flex:1;min-width:0;margin:0 4px}
-input{width:100%;height:32px;border-radius:16px;border:1px solid var(--vscode-widget-border,transparent);background:var(--vscode-input-background);color:var(--vscode-input-foreground);padding:0 15px}
+header,#find{display:flex;align-items:center;gap:3px;padding:7px 10px;flex:none}
+header{border-bottom:1px solid var(--line)}
+header button,#find button,aside .tabs>button:last-child,.bookmarks button:last-child{width:32px;height:32px;flex:none;border:0;border-radius:8px;background:none;display:grid;place-items:center;position:relative}
+header button:hover:enabled,#find button:hover,aside .tabs>button:last-child:hover{background:var(--vscode-toolbar-hoverBackground)}
+button:disabled{opacity:.38;cursor:default}
+header button[aria-pressed=true]{background:var(--vscode-toolbar-activeBackground,var(--vscode-toolbar-hoverBackground));color:var(--vscode-textLink-foreground)}
+.group{display:flex;gap:2px;padding:0 6px;margin:0 3px;border-inline:1px solid var(--line)}
+.count{position:absolute;top:1px;right:0;min-width:15px;height:15px;border-radius:8px;padding:0 4px;background:var(--vscode-errorForeground);color:var(--vscode-editor-background);font-size:10px;line-height:15px;font-weight:700;text-align:center}
+form{flex:1;min-width:90px;margin:0 6px;height:34px;display:flex;align-items:center;gap:2px;padding:0 3px 0 0;border-radius:17px;border:1px solid var(--vscode-input-border,var(--line));background:var(--vscode-input-background);color:var(--vscode-input-foreground)}
+form:focus-within{border-color:var(--vscode-focusBorder)}
+form input{flex:1;min-width:0;height:100%;border:0;background:none;padding:0 4px 0 15px;text-overflow:ellipsis}
+form input:focus,#find input:focus{outline:none}
 input::placeholder{color:var(--vscode-input-placeholderForeground);opacity:1}
-input:focus{outline:none;border-color:var(--vscode-focusBorder)}
-#stage{flex:1;min-height:0;display:grid;place-items:center;overflow:auto;background:var(--vscode-sideBar-background)}
-iframe{border:0;width:100%;height:100%;display:block;background:#fff}
-.sized iframe{width:var(--w);height:min(var(--h),calc(100% - 32px));border-radius:var(--r);box-shadow:0 0 0 1px var(--vscode-widget-border),0 0 0 9px var(--vscode-editor-background),0 0 0 10px var(--vscode-widget-border),0 24px 50px -10px rgb(0 0 0/.4)}
+header form button{width:28px;height:28px;border-radius:50%}
+header form .in[aria-pressed=true]{background:none}header form .in[aria-pressed=true] path{fill:currentColor}
+header form .scale{width:auto;padding:0 9px;font-size:12px;border-radius:14px;background:var(--vscode-toolbar-hoverBackground)}
+#progress{height:2px;margin-top:-2px;flex:none;overflow:hidden}
+#progress::before{content:"";display:block;height:100%;width:var(--done,8%);background:var(--vscode-progressBar-background,var(--vscode-textLink-foreground));transition:width .25s ease-out}
+#find{justify-content:flex-end;border-bottom:1px solid var(--line)}
+#find input{width:260px;height:32px;border-radius:8px;border:1px solid var(--vscode-input-border,var(--line));background:var(--vscode-input-background);color:var(--vscode-input-foreground);padding:0 11px}
+#find input:focus{border-color:var(--vscode-focusBorder)}
+#find span{min-width:88px;text-align:center;font-size:13px;color:var(--quiet)}
+#body{flex:1;min-height:0;display:flex;position:relative}
+#suggest{position:absolute;inset:0;overflow:auto;padding:10px max(16px,calc(50% - 380px));background:var(--vscode-editor-background)}
+#suggest div{display:grid;grid-template-columns:16px minmax(0,auto) minmax(0,1fr);align-items:center;gap:12px;padding:10px 12px;border-radius:9px;cursor:pointer}
+#suggest div:hover{background:var(--vscode-list-hoverBackground)}
+#suggest [aria-selected=true]{background:var(--vscode-list-activeSelectionBackground);color:var(--vscode-list-activeSelectionForeground)}#suggest [aria-selected=true] small{color:inherit}
+#stage{flex:1;min-width:0;min-height:0;display:grid;place-items:center;overflow:auto}
+#stage.sized{background:var(--vscode-sideBar-background);padding:22px;overflow:hidden}
+/* Drawn around the website, which covers its middle. */
+.device{width:min(var(--w),100%);height:min(var(--h),100%);background:#fff;box-shadow:0 0 0 1px var(--line),0 0 0 9px var(--vscode-editor-background),0 0 0 10px var(--line),0 16px 40px rgb(0 0 0/.28);border-radius:2px}
 main{display:grid;justify-items:center;gap:12px;text-align:center;padding:28px;max-width:560px}
-h1{font-size:20px;font-weight:650;line-height:1.3;margin:0;text-wrap:balance}
-p{margin:0;color:var(--vscode-descriptionForeground);white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}
-main button{border:0;border-radius:9px;padding:9px 17px;margin-top:4px;background:var(--vscode-button-background);color:var(--vscode-button-foreground);font-weight:600;cursor:pointer}
-main button:hover{background:var(--vscode-button-hoverBackground)}
-i{width:28px;height:28px;border-radius:50%;border:2.5px solid var(--vscode-widget-border);border-top-color:var(--vscode-textLink-foreground);animation:turn .8s linear infinite}
+h1{font-size:22px;font-weight:650;line-height:1.3;margin:0;text-wrap:balance}
+p{margin:0;color:var(--quiet);white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}
+.row{display:flex;gap:9px;flex-wrap:wrap;justify-content:center;margin-top:6px}
+.row button,footer .primary{border:0;border-radius:9px;padding:9px 17px;background:var(--vscode-button-background);color:var(--vscode-button-foreground);font-weight:600}
+.row button:hover,footer .primary:hover{background:var(--vscode-button-hoverBackground)}
+.row .plain{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}.row .plain:hover{background:var(--vscode-button-secondaryHoverBackground)}
+.home{width:min(820px,100%);max-width:none;justify-items:stretch;align-self:start;padding-top:clamp(28px,11vh,110px)}
+.home section{margin-top:22px;text-align:left}h2{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--quiet)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.tiles button{display:flex;align-items:center;gap:12px;text-align:left;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--vscode-input-background);min-width:0}
+.tiles button:hover{border-color:var(--vscode-focusBorder)}
+.tiles b{width:34px;height:34px;flex:none;border-radius:9px;display:grid;place-items:center;background:var(--vscode-toolbar-hoverBackground);font-weight:700}
+.tiles b.live::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--vscode-testing-iconPassed,var(--vscode-charts-green))}
+.tiles span,.history button,.bookmarks button:first-child{min-width:0;display:grid}
+strong,small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}strong{font-weight:600}small{font-size:12.500px;color:var(--quiet)}
+aside{width:clamp(280px,34%,400px);flex:none;display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--vscode-sideBar-background);color:var(--vscode-sideBar-foreground,inherit)}
+.tabs{display:flex;align-items:center;gap:2px;padding:7px 8px;border-bottom:1px solid var(--line)}
+.tabs [role=tab]{border:0;background:none;border-radius:8px;padding:5px 10px;color:var(--quiet)}.tabs [role=tab]:hover{background:var(--vscode-toolbar-hoverBackground)}
+.tabs [aria-selected=true]{color:var(--vscode-foreground);font-weight:600;background:var(--vscode-toolbar-activeBackground,var(--vscode-toolbar-hoverBackground))}
+.tabs>button:last-child{margin-left:auto}
+aside>p{flex:1;padding:18px;max-height:none}
+ul{list-style:none;margin:0;padding:6px;flex:1;min-height:0;overflow:auto}
+.console li{display:flex;gap:8px;padding:6px 9px;border-bottom:1px solid var(--line);font:12.500px/1.5 var(--vscode-editor-font-family,monospace)}
+.console span{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}.console b{align-self:start;border-radius:9px;padding:0 7px;background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);font-size:11px}
+.console .error{color:var(--vscode-errorForeground)}.console .warn{color:var(--vscode-editorWarning-foreground)}.console .debug{color:var(--quiet)}
+.history li,.bookmarks li{display:flex;align-items:center;border-radius:8px}.history li:hover,.bookmarks li:hover{background:var(--vscode-list-hoverBackground)}
+.history button,.bookmarks button:first-child{flex:1;border:0;background:none;text-align:left;padding:7px 9px}
+time{flex:none;padding-right:9px;font-size:12px;color:var(--quiet)}
+footer{display:flex;flex-wrap:wrap;gap:6px;padding:9px;border-top:1px solid var(--line)}footer:empty{display:none}
+footer button{border:1px solid var(--line);border-radius:8px;padding:6px 12px;background:none}footer button:hover{background:var(--vscode-toolbar-hoverBackground)}footer .primary{padding:6px 13px;border-radius:8px}
+i{width:28px;height:28px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--vscode-textLink-foreground);animation:turn .8s linear infinite}
 @keyframes turn{to{transform:rotate(1turn)}}
-@media(prefers-reduced-motion:reduce){i{animation:none}}
+@media(max-width:640px){.group [data-size=tablet],header>[aria-label^="Send a picture"]{display:none}aside{width:60%}}
+@media(prefers-reduced-motion:reduce){i{animation:none}#progress::before{transition:none}}

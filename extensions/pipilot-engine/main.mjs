@@ -34,7 +34,7 @@ const ADDENDUM = `
 ## You are inside PiPilot IDE
 
 The person sees the files and your edits in the editor beside this chat. These rules replace the preview rules above:
-- To show or check work, use the preview tool (mcp__ide__preview). It runs phone, desktop and web apps inside the IDE.
+- To show or check work, use the preview tool (mcp__ide__preview). It runs phone, desktop and web apps inside the IDE. Its web target is a real browser: open any site there, read it, press and type. For signing in, payments and captchas, hand over to the person: the page is on their screen.
 - Publish to a public URL only when the person asks for a link or asks to publish.
 - The pipilot_account tools reach the person's PiPilot account in the cloud: their projects, builds, deployments and media. They act on the cloud copy, not on the files open here.
 - mcp__ide__look answers from the IDE and its installed extensions: after changing code, look at "problems" for the files you changed.
@@ -59,6 +59,8 @@ function contentOf({ text, images = [], mode: chosen }) {
 	const full = MODES[chosen] ? `${text}\n\n<pipilot-mode>${MODES[chosen]}</pipilot-mode>` : text;
 	return images.length ? [{ type: 'text', text: full }, ...images.map(({ type, data }) => ({ type: 'image', source: { type: 'base64', media_type: type, data } }))] : full;
 }
+/** A tool's result as the chat shows it; the model gets its pictures too. */
+const resultText = content => Array.isArray(content) ? content.map(part => part.type === 'text' ? part.text : `[${part.type}]`).join('\n') : String(content ?? '');
 const shown = ({ text, images, mode: chosen }) => ({ type: 'user', text, images, mode: chosen });
 
 // The project's skills, as in Claude Code: .pipilot/skills and .claude/skills. Each is also a /command.
@@ -137,7 +139,12 @@ function createAgent(resume) {
 		skills,
 		onAskUser: question => ask({ type: 'question', question }),
 		messageQueue: queue,
-		mcpServers: { ide: previewServer(cwd, target => ask({ type: 'openPreview', target }), ideTools((kind, input) => ask({ type: 'ide', kind, input }))), pipilot_account: accountServer },
+		mcpServers: { ide: previewServer(cwd, {
+			openPreview: target => ask({ type: 'openPreview', target }),
+			useBrowser: request => ask({ type: 'browser', request }),
+			// Asked also when the agent runs freely: the person may be signed in there.
+			mayUse: async site => await ask({ type: 'permission', tool: 'mcp__ide__preview', input: { action: 'open', site }, once: true }) === 'allow',
+		}, ideTools((kind, input) => ask({ type: 'ide', kind, input }))), pipilot_account: accountServer },
 		onNotice: text => send({ type: 'notice', text }),
 	});
 	agent.setPermissionHandler(async ({ tool, input }) => {
@@ -181,7 +188,7 @@ async function run(prompt) {
 		for await (const event of current.run(contentOf(prompt))) {
 			if (current !== agent) break;
 			if (event.type === 'error') send({ type: 'error', text: event.error?.message ?? String(event.error) });
-			else if (event.type === 'tool_result') send({ type: 'toolResult', id: event.toolCallId, text: String(event.result.content ?? '').slice(0, 4000), isError: event.result.isError });
+			else if (event.type === 'tool_result') send({ type: 'toolResult', id: event.toolCallId, text: resultText(event.result.content).slice(0, 4000), isError: event.result.isError });
 			else if (event.type === 'tool_call') send({ type: 'tool', ...event.toolCall });
 			else if (event.type === 'text') send({ type: 'text', text: event.text });
 		}

@@ -35,6 +35,8 @@ use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, w};
 
 use super::{BRIDGE_SCRIPT, HOST_SCHEME, MESSAGE_HANDLER, RESOURCE_AUTHORITY, Resources, Response, Webview, is_subdomain, reason, webview_url_parts};
 
+mod site;
+
 /// The native view of a webview, which `place` shows.
 pub type View = Rc<Host>;
 
@@ -70,6 +72,8 @@ pub struct Host {
     frame: Cell<Option<RECT>>,
     /// The webview was dropped: a controller arriving later is closed at once.
     closed: Cell<bool>,
+    /// What a website was asked before it was made (`site`).
+    page: site::Page,
 }
 
 impl Host {
@@ -124,7 +128,7 @@ pub(super) struct Native {
 impl Native {
     pub(super) fn new(window: &Window, resources: Rc<Resources>, url: String) -> Self {
         let parent = gpui_hwnd(window);
-        let host = Rc::new(Host { hwnd: child_window(parent), controller: RefCell::default(), webview: RefCell::default(), frame: Cell::default(), closed: Cell::default() });
+        let host = Rc::new(Host { hwnd: child_window(parent), controller: RefCell::default(), webview: RefCell::default(), frame: Cell::default(), closed: Cell::default(), page: site::Page::default() });
         create(host.clone(), resources, url);
         Native { host, parent }
     }

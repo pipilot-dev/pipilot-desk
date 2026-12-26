@@ -45,6 +45,7 @@ pub type View = Rc<Offscreen>;
 
 mod clipboard;
 mod pump;
+mod site;
 
 thread_local! {
     static SUPPORTED: OnceCell<bool> = const { OnceCell::new() };
@@ -287,7 +288,7 @@ pub fn page_takes_keystroke(keystroke: &Keystroke, window: &Window) -> bool {
     if TEST_KEYBOARD_WINDOW.get() == Some(window.window_handle()) {
         return takes_key(keystroke, true);
     }
-    keyboard_view(window).is_some_and(|view| takes_key(keystroke, view.web.window().is_some()))
+    keyboard_view(window).is_some_and(|view| view.takes(keystroke))
 }
 
 /// The view with the keyboard in `window`, the one `pump_gtk` hands its keys to: `page_takes_keystroke` asks about the
@@ -340,6 +341,8 @@ pub struct Offscreen {
     state: RefCell<OffscreenState>,
     /// The keys typed since the last press until its page reports it (`PressOrder`).
     order: RefCell<press_order::PressOrder<Keystroke>>,
+    /// A website (`site`), which has no host page to hand the workbench's shortcuts back.
+    site: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -350,6 +353,8 @@ struct OffscreenState {
     painted_in: Option<gpui::EntityId>,
     /// GPUI's scale over GTK's: GTK pixels per GPUI pixel, the page's zoom.
     zoom: f64,
+    /// The zoom the person gave a website, over `zoom`.
+    page_zoom: f64,
     /// The size `show` last gave the view, in GTK pixels (`resize_to`).
     size: Option<(i32, i32)>,
     /// The part of the view GPUI shows, in device pixels from the view's origin, and the texture holding it.
@@ -535,7 +540,7 @@ impl Offscreen {
         }
         window.set_app_paintable(true);
         window.add(&web);
-        let view = Rc::new(Offscreen { web, window, state: RefCell::new(OffscreenState { zoom: 1., ..Default::default() }), order: RefCell::default() });
+        let view = Rc::new(Offscreen { web, window, state: RefCell::new(OffscreenState { zoom: 1., page_zoom: 1., ..Default::default() }), order: RefCell::default(), site: Cell::new(false) });
         view.follow_press_reports();
         let weak = Rc::downgrade(&view);
         view.window.connect_damage_event(move |window, event| {
@@ -608,7 +613,7 @@ impl Offscreen {
             let moved = std::mem::replace(&mut state.window, handle) != handle;
             if state.zoom != zoom {
                 state.zoom = zoom;
-                self.web.set_zoom_level(zoom);
+                self.web.set_zoom_level(zoom * state.page_zoom);
                 pump::nudge_pump();
             }
             if state.shown != shown {
@@ -1022,12 +1027,16 @@ impl Offscreen {
     /// Takes `keystroke` on `send_key`'s terms and sends it to the page now, or after the pending press's report
     /// (`PressOrder`); false for a key the view does not take.
     fn deliver(self: &Rc<Self>, keystroke: &Keystroke) -> bool {
-        if !takes_key(keystroke, self.web.window().is_some()) {
+        if !self.takes(keystroke) {
             return false;
         }
         let now = self.order.borrow_mut().key(keystroke.clone());
         self.send_keys(now);
         true
+    }
+
+    fn takes(&self, keystroke: &Keystroke) -> bool {
+        takes_key(keystroke, self.web.window().is_some()) && !(self.site.get() && site::leaves_key(keystroke))
     }
 
     fn send_keys(self: &Rc<Self>, keystrokes: impl IntoIterator<Item = Keystroke>) {
@@ -1398,7 +1407,8 @@ fn subtract(rect: Bounds<Pixels>, hole: Option<Bounds<Pixels>>) -> Vec<Bounds<Pi
 pub(super) struct Native {
     view: View,
     content: UserContentManager,
-    proxy: gio::SocketService,
+    /// The proxy that serves an extension webview its resources; a website has none.
+    proxy: Option<gio::SocketService>,
 }
 
 impl Native {
@@ -1470,7 +1480,7 @@ impl Native {
         web.set_background_color(&gdk::RGBA::new(0., 0., 0., 0.));
         load_with_http_rules(&web, &content, url);
         pump::nudge_pump();
-        Native { view: Offscreen::new(web), content, proxy }
+        Native { view: Offscreen::new(web), content, proxy: Some(proxy) }
     }
 
     pub(super) fn view(&self) -> View {
@@ -1560,11 +1570,13 @@ mod press_order;
 
 impl Drop for Native {
     fn drop(&mut self) {
-        self.content.unregister_script_message_handler(MESSAGE_HANDLER);
+        self.content.unregister_script_message_handler(if self.proxy.is_some() { MESSAGE_HANDLER } else { super::site::CONSOLE_HANDLER });
         self.content.unregister_script_message_handler_in_world(press_order::PRESS_HANDLER, press_order::PRESS_WORLD);
         self.release_keyboard();
-        self.proxy.stop();
-        self.proxy.close();
+        if let Some(proxy) = &self.proxy {
+            proxy.stop();
+            proxy.close();
+        }
         // SAFETY: the view and its offscreen window are this webview's; nothing else holds the GTK widgets.
         unsafe {
             self.view.web.destroy();
