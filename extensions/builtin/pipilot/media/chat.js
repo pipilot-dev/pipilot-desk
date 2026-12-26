@@ -17,6 +17,10 @@
 	const LOOK = { read_file: ['Read', 'Reading', 'file'], list_files: ['Listed', 'Listing', 'folder'], glob: ['Found files', 'Finding files', 'search'], grep: ['Searched', 'Searching', 'search'], web_search: ['Searched the web', 'Searching the web', 'globe'], web_fetch: ['Read page', 'Reading page', 'globe'], tool_search: ['Looked up tools', 'Looking up tools', 'search'] };
 	const EDITS = { write_file: 'Wrote', edit_file: 'Edited', multi_edit: 'Edited', delete_file: 'Deleted' };
 	const PREVIEW = { open: ['Opened the preview', 'Opening the preview'], screen: ['Looked at the screen', 'Looking at the screen'], tap: ['Tapped', 'Tapping'], type: ['Typed', 'Typing'], scroll: ['Scrolled', 'Scrolling'], back: ['Went back', 'Going back'] };
+	const LOOKED = { problems: ['Checked problems', 'Checking problems'], definition: ['Found definition', 'Finding definition'], references: ['Found uses', 'Finding uses'], hover: ['Read about', 'Reading about'], symbols: ['Read outline', 'Reading outline'], extensions: ['Checked extensions', 'Checking extensions'], store: ['Searched extensions', 'Searching extensions'], commands: ['Looked up commands', 'Looking up commands'], settings: ['Read settings', 'Reading settings'], themes: ['Read themes', 'Reading themes'] };
+	const CHANGED = { command: ['Ran command', 'Running command', 'Run this IDE command?'], install: ['Installed', 'Installing', 'Install this extension?'], uninstall: ['Uninstalled', 'Uninstalling', 'Uninstall this extension?'], setting: ['Changed setting', 'Changing setting', 'Change this setting?'], shortcut: ['Set shortcut', 'Setting shortcut', 'Set this shortcut?'], rename: ['Renamed', 'Renaming', 'Rename it everywhere?'], format: ['Formatted', 'Formatting', 'Format this file?'], extension: ['Built extension', 'Building extension', 'Build and install this extension?'] };
+	/** What a change of the IDE does, as a person would read it. */
+	const changeText = ({ action, id, args, key, value, scope, when, path, symbol, title, contributes, code }) => ({ command: [id, ...args ?? []].map(part => typeof part === 'string' ? part : JSON.stringify(part)).join('\n'), install: `${id}\nExtensions run with full access to your computer. Allow ones you know.`, uninstall: id, setting: `${key}: ${value === null || value === undefined ? 'back to the default' : JSON.stringify(value)}${scope === 'project' ? '\nIn this project only' : ''}`, shortcut: `${key}  runs  ${id}${when ? `\nwhen ${when}` : ''}`, rename: `${symbol} to ${value}\nfrom ${path}`, format: path, extension: `${title ?? id}\n\n${JSON.stringify(contributes ?? {}, null, 2)}\n\n${code ?? ''}` })[action];
 	/** { kind, done, doing, detail, glyph } for a tool call. */
 	function look({ name, input }) {
 		const id = name.toLowerCase();
@@ -26,6 +30,8 @@
 		if (id === 'todo_write') return { kind: 'todo', doing: 'Planning' };
 		if (id === 'ask_user_question') return { kind: 'hidden', doing: 'Asking you' };
 		if (id === 'mcp__ide__preview') { const [done, doing] = PREVIEW[input.action] ?? ['Used the preview', 'Using the preview']; return { kind: 'step', done, doing, glyph: 'phone', detail: [input.target, input.text].filter(Boolean).join(' ') }; }
+		if (id === 'mcp__ide__look') { const [done, doing] = LOOKED[input.action] ?? ['Asked the IDE', 'Asking the IDE']; return { kind: 'explore', done, doing, glyph: input.action === 'store' || input.action === 'extensions' ? 'box' : 'search', detail: String(input.symbol ?? base(input.path) ?? '') || String(input.query ?? '') }; }
+		if (id === 'mcp__ide__change') { const [done, doing, question] = CHANGED[input.action] ?? ['Changed the IDE', 'Changing the IDE']; return { kind: 'step', done, doing, question, glyph: ['install', 'uninstall', 'extension'].includes(input.action) ? 'box' : 'gear', detail: String(input.action === 'setting' ? input.key : input.action === 'rename' ? `${input.symbol} to ${input.value}` : input.action === 'shortcut' ? `${input.key} for ${input.id}` : input.title ?? input.id ?? base(input.path) ?? '') }; }
 		const words = name.replace(/^mcp__(pipilot_account|pipilot|ide)__/, '').replace(/^mcp__/, '').replaceAll('_', ' ').trim();
 		const label = words.charAt(0).toUpperCase() + words.slice(1);
 		return { kind: 'step', done: label, doing: label, glyph: name.startsWith('mcp__pipilot') ? 'cloud' : 'spark', detail: String(input.description ?? input.query ?? input.name ?? input.skill ?? '') };
@@ -79,42 +85,58 @@
 	function finishReply() { if (reply?.timer) { cancelAnimationFrame(reply.timer); draw(reply); } reply = undefined; }
 	function draw(target) { target.timer = 0; markdown(target.node, target.text, act); if (!drawing) follow(); }
 
-	function step(message, shape) {
-		const head = el('summary', {}, el('span', { class: 'glyph' }, icon(shape.glyph)), el('b', {}, shape.doing), el('span', { class: 'detail', title: shape.detail }, shape.detail), icon('right', 14));
-		const node = el('details', { class: `step ${shape.kind} live` }, head);
-		return { node, finish(result) { node.classList.remove('live'); node.classList.toggle('bad', !!result.isError); head.querySelector('b').textContent = shape.done; if (result.text?.trim()) node.append(el('pre', { class: 'output' }, result.text)); else node.classList.add('flat'); } };
-	}
-	function exploreStep(message, shape) {
-		if (!group) {
-			const label = el('b'); const detail = el('span', { class: 'detail' }); const items = el('div', { class: 'items' });
-			const node = place(el('details', { class: 'step explore live' }, el('summary', {}, el('span', { class: 'glyph' }, icon('search')), label, detail, icon('right', 14)), items));
-			group = { node, label, detail, items, shapes: [], open: 0 };
+	/** Closes the run of steps. It folds to its title, unless the person opened or closed it. */
+	function endGroup() { if (group?.node && !group.touched) group.node.open = false; group?.node?.classList.remove('live'); group = undefined; }
+	/** Steps that follow each other share one fold, titled as the newest of them; a step on its own is just its row. */
+	function join(row, shape) {
+		if (!group) { group = { rows: [{ row, shape }] }; place(row); return group; }
+		if (!group.node) {
+			const own = group;
+			const label = el('span', { class: 'sum' }); const total = el('span', { class: 'total' }); const failed = el('span', { class: 'failed' }); const box = el('div', { class: 'rows' });
+			own.node = el('details', { class: 'steps live', open: true }, el('summary', { onclick: () => { own.touched = true; } }, label, total, failed, icon('right', 14)), box);
+			Object.assign(own, { label, total, failed, box });
+			own.rows[0]?.row.replaceWith(own.node);
+			if (!own.node.isConnected) place(own.node);
+			box.append(...own.rows.map(({ row }) => row));
 		}
-		const own = group;
-		own.shapes.push(shape); own.open++;
-		const line = own.items.appendChild(el(shape.file ? 'button' : 'div', { class: 'item', title: shape.detail, onclick: shape.file && (() => act.openFile(shape.file)) }, icon(shape.glyph, 14), el('span', {}, shape.done), el('span', { class: 'detail' }, shape.detail)));
-		const show = () => {
-			own.node.classList.toggle('live', own.open > 0);
-			if (own.open) { own.label.textContent = own.shapes.at(-1).doing; own.detail.textContent = own.shapes.at(-1).detail; return; }
-			const reads = own.shapes.filter(({ file }) => file).length;
-			const rest = own.shapes.length - reads;
-			own.label.textContent = 'Explored';
-			own.detail.textContent = [reads && plural(reads, 'file'), rest && plural(rest, 'search', 'searches')].filter(Boolean).join(', ');
-		};
-		show();
-		return { finish(result) { own.open--; if (result.isError) line.classList.add('bad'); show(); } };
+		group.rows.push({ row, shape });
+		group.box.append(row);
+		count(group);
+		if (!drawing) follow();
+		return group;
 	}
-	function editStep(message, shape) {
-		const lines = changesOf(message);
+	function count(own) {
+		if (!own.node) return;
+		const last = own.rows.at(-1)?.row;
+		own.label.replaceChildren(...last ? [...last.querySelectorAll('.glyph, b, .detail')].map(part => part.cloneNode(true)) : ['Skipped']);
+		own.total.textContent = own.rows.length > 1 ? plural(own.rows.length, 'step') : '';
+		const bad = own.rows.filter(({ row }) => row.classList.contains('bad')).length;
+		own.failed.textContent = bad ? `${bad} failed` : '';
+	}
+	/** One step: a line that opens to what it did. A file that was read opens in the editor instead. */
+	function step(message, shape) {
+		const lines = shape.kind === 'edit' ? changesOf(message) : [];
 		const [added, removed] = ['+', '-'].map(sign => lines.filter(([kind]) => kind === sign).length);
-		const node = place(el('details', { class: 'card edit live', open: lines.length > 0 && lines.length <= 14 },
-			el('summary', {}, el('span', { class: 'glyph' }, icon('file')), el('button', { class: 'name', title: `Open ${shape.file}`, onclick: event => { event.preventDefault(); act.openFile(shape.file); } }, shape.detail), el('span', { class: 'where' }, String(shape.file ?? '').includes('/') ? String(shape.file).slice(0, -shape.detail.length - 1) : ''), added > 0 && el('span', { class: 'plus' }, `+${added}`), removed > 0 && el('span', { class: 'minus' }, `−${removed}`), icon('right', 14)),
-			lines.length > 0 && diff(lines, languageOf(shape.file), 200)));
-		return { node, finish(result) { node.classList.remove('live'); if ('wait' in node.dataset) { delete node.dataset.wait; node.open = true; } if (result.isError) { node.classList.add('bad'); node.open = true; node.querySelector('.diff')?.remove(); node.append(el('pre', { class: 'output' }, result.text)); } } };
-	}
-	function runStep(message, shape) {
-		const node = place(el('details', { class: 'card run live' }, el('summary', {}, el('span', { class: 'glyph' }, icon('terminal')), el('code', { title: shape.detail }, shape.detail), el('span', { class: 'result' }, 'Running'), icon('right', 14))));
-		return { node, finish(result) { node.classList.remove('live'); node.classList.toggle('bad', !!result.isError); node.querySelector('.result').textContent = result.isError ? 'Failed' : ''; if (result.text?.trim()) { node.append(el('pre', { class: 'output' }, result.text)); node.open = !!result.isError; } else node.classList.add('flat'); } };
+		const about = shape.kind === 'run' && message.input.description;
+		const verb = el('b', {}, about || shape.doing);
+		const open = event => { event.preventDefault(); act.openFile(shape.file); };
+		const failed = el('span', { class: 'failed' });
+		const parts = [el('span', { class: 'glyph' }, icon(shape.glyph)), verb, !about && el(shape.kind === 'run' ? 'code' : 'span', { class: 'detail', title: shape.detail }, shape.detail), added > 0 && el('span', { class: 'plus' }, `+${added}`), removed > 0 && el('span', { class: 'minus' }, `−${removed}`), failed];
+		const row = shape.kind === 'explore' && shape.file
+			? el('button', { class: 'step flat live', title: `Open ${shape.file}`, onclick: open }, ...parts)
+			: el('details', { class: 'step live' }, el('summary', {}, ...parts, icon('right', 14)), lines.length > 0 && diff(lines, languageOf(shape.file), 200),
+				lines.length > 0 && el('button', { class: 'openfile', onclick: open }, `Open ${shape.detail}`), shape.kind === 'run' && el('pre', { class: 'output' }, ...paint(shape.detail, 'sh')));
+		if (row.tagName === 'DETAILS' && row.children.length === 1) row.classList.add('flat');
+		const own = join(row, shape);
+		const drop = instead => { own.rows = own.rows.filter(entry => entry.row !== row); instead ? row.replaceWith(instead) : row.remove(); if (own.node && !own.box.children.length) own.node.remove(); count(own); };
+		return { drop, finish(result) {
+			row.classList.remove('live');
+			row.classList.toggle('bad', !!result.isError);
+			failed.textContent = result.isError ? 'Failed' : '';
+			if (!about) verb.textContent = shape.done;
+			if (result.text?.trim() && row.tagName === 'DETAILS' && (result.isError || shape.kind !== 'edit')) { if (result.isError) row.querySelector('.diff')?.remove(); row.append(el('pre', { class: 'output' }, result.text)); row.classList.remove('flat'); }
+			count(own);
+		} };
 	}
 	function showTodos(list) {
 		if (!Array.isArray(list) || !list.length) return;
@@ -143,7 +165,7 @@
 
 	const draws = {
 		user(message) {
-			finishReply(); group = undefined;
+			finishReply(); endGroup();
 			lastPrompt = message;
 			turn = thread.appendChild(el('section', { class: 'turn' }));
 			const bubble = el('div', { class: 'user' }, message.mode && message.mode !== 'agent' && el('span', { class: 'tag' }, MODE[message.mode][0]),
@@ -156,8 +178,7 @@
 			home();
 		},
 		text(message) {
-			group = undefined;
-			if (!reply) { if (!message.text.trim()) return; reply = { node: place(el('div', { class: 'reply' })), text: '' }; }
+			if (!reply) { if (!message.text.trim()) return; endGroup(); reply = { node: place(el('div', { class: 'reply' })), text: '' }; }
 			reply.text += message.text;
 			if (drawing) draw(reply); else { const target = reply; target.timer ||= requestAnimationFrame(() => draw(target)); }
 			doing('Writing');
@@ -165,31 +186,28 @@
 		tool(message) {
 			finishReply();
 			const shape = look(message);
-			if (shape.kind !== 'explore') group = undefined;
 			doing([shape.doing, shape.detail].filter(Boolean).join(' ').slice(0, 80));
 			if (shape.kind === 'todo') { showTodos(message.input.todos); return; }
 			if (shape.kind === 'hidden') { calls.set(message.id, { message, shape, finish(result) { const [, question, answer] = /^User answered "([\s\S]*)" → ([\s\S]*)$/.exec(result.text ?? '') ?? []; if (answer) place(el('div', { class: 'answered' }, el('span', {}, question), el('b', {}, answer))); } }); return; }
-			const drawn = shape.kind === 'explore' ? exploreStep(message, shape) : shape.kind === 'edit' ? editStep(message, shape) : shape.kind === 'run' ? runStep(message, shape) : step(message, shape);
-			if (shape.kind === 'step') place(drawn.node);
-			calls.set(message.id, { ...drawn, message, shape });
+			calls.set(message.id, { ...step(message, shape), message, shape });
 		},
 		toolResult(message) {
 			const call = calls.get(message.id);
 			// A refusal by the mode or by the person is not a failure to look at.
-			if (call && /^Permission denied: (Not allowed in|The user declined)/.test(message.text ?? '')) { if (/declined/.test(message.text)) { const skipped = el('div', { class: 'notice' }, `Skipped: ${call.shape.detail || call.shape.done}`); call.node?.replaceWith(skipped); } else call.node?.remove(); }
+			if (call?.drop && /^Permission denied: (Not allowed in|The user declined)/.test(message.text ?? '')) call.drop(/declined/.test(message.text) && el('div', { class: 'step skipped' }, `Skipped: ${call.shape.detail || call.shape.done}`));
 			else call?.finish(message);
-			 calls.delete(message.id); doing('Thinking'); },
+			calls.delete(message.id);
+			doing('Thinking');
+		},
 		permission(message) {
 			const shape = look({ name: message.tool, input: message.input });
 			const lines = shape.kind === 'edit' ? changesOf({ name: message.tool, input: message.input }) : [];
-			// The question shows the change, so its card waits closed.
-			if (shape.kind === 'edit') for (const card of thread.querySelectorAll('.card.edit.live[open]')) { card.open = false; card.dataset.wait = ''; }
-			const question = { edit: `${shape.doing === 'Writing' ? 'Write' : shape.doing === 'Deleting' ? 'Delete' : 'Edit'} ${shape.detail}?`, run: 'Run this command?' }[shape.kind] ?? `${shape.done}?`;
+			const question = { edit: `${shape.doing === 'Writing' ? 'Write' : shape.doing === 'Deleting' ? 'Delete' : 'Edit'} ${shape.detail}?`, run: 'Run this command?' }[shape.kind] ?? shape.question ?? `${shape.done}?`;
 			const answer = value => post({ type: 'answer', id: message.id, value });
 			asks.append(el('div', { class: 'ask', 'data-id': message.id, role: 'group', 'aria-label': 'PiPilot needs your OK' },
 				el('div', { class: 'head' }, el('span', { class: 'glyph' }, icon('shield')), el('strong', {}, question)),
-				lines.length ? diff(lines, languageOf(shape.file), 120) : el('pre', { class: 'output' }, ...shape.kind === 'run' ? paint(message.input.command ?? '', 'sh') : [JSON.stringify(message.input, null, 2).slice(0, 3000)]),
-				el('div', { class: 'row' }, el('button', { class: 'primary', onclick: () => answer('allow') }, 'Allow', el('kbd', {}, '↵')), el('button', { onclick: () => answer('always') }, shape.kind === 'run' ? 'Always allow commands' : shape.kind === 'edit' ? 'Always allow edits' : 'Always allow this'), el('button', { onclick: () => answer('deny') }, 'Skip'))));
+				lines.length ? diff(lines, languageOf(shape.file), 120) : el('pre', { class: 'output' }, ...shape.kind === 'run' ? paint(message.input.command ?? '', 'sh') : message.input.code ? paint(changeText(message.input), 'js') : [changeText(message.input) ?? JSON.stringify(message.input, null, 2).slice(0, 3000)]),
+				el('div', { class: 'row' }, el('button', { class: 'primary', onclick: () => answer('allow') }, 'Allow', el('kbd', {}, '↵')), !message.once && el('button', { onclick: () => answer('always') }, shape.kind === 'run' ? 'Always allow commands' : shape.kind === 'edit' ? 'Always allow edits' : 'Always allow this'), el('button', { onclick: () => answer('deny') }, 'Skip'))));
 			doing('Waiting for you');
 		},
 		question(message) {
@@ -208,7 +226,7 @@
 		error(message) { finishReply(); const limit = /\b(402|429)\b|limit|quota/i.test(message.text); place(el('div', { class: 'problem', role: 'alert' }, el('span', {}, message.text), el('div', { class: 'row' }, limit && el('button', { class: 'primary', onclick: () => act.openExternal('https://pipilot.dev/pricing') }, 'See plans'), lastPrompt && el('button', { onclick: () => setText(lastPrompt.text) }, 'Edit and try again')))); },
 		notice(message) { place(el('div', { class: 'notice' }, message.text)); },
 		end(message) {
-			finishReply(); group = undefined;
+			finishReply(); endGroup();
 			for (const call of calls.values()) call.finish({ text: '' });
 			calls.clear();
 			asks.replaceChildren();
@@ -430,7 +448,7 @@
 			drawing = false;
 			queue.replaceChildren(...message.queued.map(waits)); queue.hidden = !message.queued.length;
 			setBusy(message.busy, message.since);
-			home(); pinned = true; follow();
+			home(); pinned = true; if (app.classList.contains('home')) log.scrollTop = 0; else follow();
 			if (inTab || message.reset) box.focus();
 		},
 		title(message) { state.title = message.title; home(); },

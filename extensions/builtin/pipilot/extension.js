@@ -7,6 +7,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const Changes = require('./changes.js');
 const ChatHost = require('./chat-host.js');
+const ide = require('./ide.js');
 const preview = require('./preview.js');
 
 exports.activate = context => {
@@ -106,6 +107,7 @@ exports.activate = context => {
 			send({ type: 'answer', id: message.id, value });
 			return;
 		}
+		if (message.type === 'ide') { send({ type: 'answer', id: message.id, value: await ide(context, root, message.kind, message.input) }); return; }
 		if (message.type === 'inlineEdit') { inlineEdits.get(message.id)?.(message); inlineEdits.delete(message.id); return; }
 		if (message.type === 'busy') {
 			busy = message.busy;
@@ -239,6 +241,14 @@ exports.activate = context => {
 		vscode.commands.registerCommand('pipilot.history', async () => { await showChat(); send({ type: 'sessions' }); post({ type: 'showHistory' }); }),
 		vscode.commands.registerCommand('pipilot.signIn', () => send({ type: 'signIn' })),
 		vscode.commands.registerCommand('pipilot.signOut', () => { send({ type: 'signOut' }); chat.reset(); }),
+		// The buttons at the top right of the window.
+		vscode.commands.registerCommand('pipilot.browser', () => preview.openBrowser(root).catch(error => output.appendLine(error.message))),
+		vscode.commands.registerCommand('pipilot.phone', () => {
+			if (root && !vscode.workspace.isTrusted) { vscode.commands.executeCommand('workbench.trust.manage'); return; }
+			preview.openPhone(root).catch(error => output.appendLine(error.message));
+		}),
+		vscode.commands.registerCommand('pipilot.terminal', () => vscode.commands.executeCommand('workbench.action.terminal.toggleTerminal')),
+		vscode.commands.registerCommand('pipilot.toggleChat', () => tab ? tab.reveal() : vscode.commands.executeCommand('workbench.action.toggleAuxiliaryBar')),
 		vscode.commands.registerCommand('pipilot.stopPreviews', preview.stopAll),
 		vscode.commands.registerCommand('pipilot.preview', async target => {
 			if (!root) { vscode.window.showInformationMessage('Open a project folder first.'); return; }

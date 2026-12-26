@@ -11,6 +11,7 @@ const TARGETS = {
 	windows: { label: 'Windows', icon: 'device-desktop' }, mac: { label: 'macOS', icon: 'device-desktop' }, linux: { label: 'Linux', icon: 'device-desktop' },
 	web: { label: 'Browser', icon: 'globe' },
 };
+const media = vscode.Uri.file(path.join(__dirname, 'media'));
 const running = new Map();
 let output;
 
@@ -86,11 +87,12 @@ const escape = text => text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;'
 
 /** Shows `target`, starting it when needed; one tab and one process per project and target. */
 async function open(root, target) {
+	if (target === 'web') return openBrowser(root);
 	const key = `${target}:${root}`;
 	const current = running.get(key);
 	if (current) { current.panel.reveal(); return current.started; }
 	// Shipvo keeps one run per project: a second phone or window replaces the first.
-	if (target !== 'web') for (const [other, entry] of running) if (other.endsWith(`:${root}`) && !other.startsWith('web:')) entry.panel.dispose();
+	for (const [other, entry] of running) if (other.endsWith(`:${root}`) && !other.startsWith('web:')) entry.panel.dispose();
 	const { label } = TARGETS[target];
 	const panel = vscode.window.createWebviewPanel('pipilot.preview', label, { viewColumn: vscode.ViewColumn.Active, preserveFocus: true }, { enableScripts: true, retainContextWhenHidden: true });
 	const entry = { panel };
@@ -112,6 +114,79 @@ async function open(root, target) {
 	return entry.started;
 }
 
+/** The address as a URL: a bare host is a local server when it looks like one. */
+function toUrl(address) {
+	const text = String(address).trim();
+	if (/^https?:\/\//i.test(text)) return new URL(text);
+	if (/^[a-z][\w+.-]*:(?!\d)/i.test(text) || !text) throw new Error('Enter a web address, such as localhost:3000.');
+	return new URL(`${/^(localhost|127\.|\[::1\]|0\.0\.0\.0)/.test(text) ? 'http' : 'https'}://${text.replace(/^0\.0\.0\.0/, 'localhost')}`);
+}
+/** Many sites refuse to be shown inside another app, which would leave an empty page. */
+async function framable(url) {
+	const reply = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+	reply.body?.cancel().catch(() => {});
+	const ancestors = /frame-ancestors([^;]*)/i.exec(reply.headers.get('content-security-policy') ?? '')?.[1];
+	return !reply.headers.get('x-frame-options') && (ancestors === undefined || /(^|\s)\*(\s|$)/.test(ancestors));
+}
+
+let browser;
+/**
+ * The browser tab. It shows the project's own web app when there is one, or any address the person enters.
+ * `size` is 'phone', 'tablet' or 'desktop'; left out, it stays as it was.
+ */
+async function openBrowser(root, size) {
+	if (browser) {
+		browser.panel.reveal(undefined, true);
+		if (size) browser.post({ size });
+		return browser.started;
+	}
+	const panel = vscode.window.createWebviewPanel('pipilot.browser', 'Browser', { viewColumn: vscode.ViewColumn.Active, preserveFocus: true }, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
+	const { webview } = panel;
+	const key = `web:${root}`;
+	const entry = { panel };
+	const ready = new Promise(resolve => webview.onDidReceiveMessage(message => message.type === 'ready' && resolve()));
+	const post = message => ready.then(() => webview.postMessage(message));
+	browser = Object.assign(entry, { post });
+	running.set(key, entry);
+	let closed = false;
+	panel.onDidDispose(() => { closed = true; if (browser === entry) browser = undefined; if (running.get(key) === entry) running.delete(key); if (entry.child) kill(entry.child); });
+	webview.onDidReceiveMessage(async message => {
+		if (message.type === 'outside' && /^https?:\/\//.test(message.url)) vscode.env.openExternal(vscode.Uri.parse(message.url));
+		if (message.type !== 'go') return;
+		let url;
+		try {
+			url = toUrl(message.address).href;
+			post(await framable(url) ? { type: 'load', url } : { type: 'say', address: url, title: 'This site does not open inside other apps', text: 'You can see it in your own browser.', outside: url });
+		} catch (error) { post({ type: 'say', address: url, title: url ? 'This page did not answer' : 'That is not a web address', text: url ? 'Check the address, and that its server is running.' : error.message }); }
+	});
+	const nonce = require('node:crypto').randomBytes(16).toString('base64url');
+	const uri = name => webview.asWebviewUri(vscode.Uri.joinPath(media, name));
+	webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src http: https:; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'"><link rel="stylesheet" href="${uri('browser.css')}"></head><body><script nonce="${nonce}" src="${uri('render.js')}"></script><script nonce="${nonce}" src="${uri('browser.js')}"></script></body></html>`;
+	if (size) post({ size });
+	if (!root || !vscode.workspace.isTrusted || !targetsFor(root).includes('web')) {
+		post({ type: 'say', title: 'Where to?', text: 'Enter an address above. When your project has a web app, it opens here by itself.', focus: true });
+		return entry.started = Promise.resolve();
+	}
+	post({ type: 'say', title: 'Starting your app', text: 'The first start can take a few minutes.', busy: true });
+	entry.started = start(root, 'web').then(({ child, url }) => {
+		entry.child = child;
+		if (closed) { kill(child); throw new Error('The browser tab was closed.'); }
+		child.once('exit', () => { if (!closed) post({ type: 'say', title: 'Your app stopped', text: 'Close this tab and open the browser again to restart it.' }); });
+		post({ type: 'load', url: `${url}/` });
+		return url;
+	}).catch(error => { if (!closed) post({ type: 'say', title: 'Your app did not start', text: error.message }); throw error; });
+	return entry.started;
+}
+/** The app on a phone: the simulated one for a phone app, a phone-sized page for a web app. */
+async function openPhone(root) {
+	const targets = root ? targetsFor(root) : [];
+	if (targets.includes('ios')) {
+		const target = running.has(`android:${root}`) ? 'android' : running.has(`ios:${root}`) ? 'ios' : await pick(root);
+		return target && open(root, target);
+	}
+	return openBrowser(root, 'phone');
+}
+
 async function pick(root) {
 	const targets = targetsFor(root);
 	if (!targets.length) { vscode.window.showInformationMessage('There is nothing to preview yet. Previews work for Expo, Electron and web projects.'); return; }
@@ -121,4 +196,4 @@ async function pick(root) {
 /** The preview the person is looking at, if any. */
 const shown = () => [...running.values()].find(({ panel }) => panel.visible)?.panel;
 const stopAll = () => { for (const { panel } of [...running.values()]) panel.dispose(); };
-module.exports = { open, pick, shown, stopAll, targetsFor, TARGETS, setOutput: channel => { output = channel; } };
+module.exports = { open, openBrowser, openPhone, pick, shown, stopAll, targetsFor, TARGETS, setOutput: channel => { output = channel; } };
