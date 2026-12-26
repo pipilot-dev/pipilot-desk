@@ -23,11 +23,11 @@ export function act(dir, request, timeoutMs = 10_000) {
 }
 
 /** `openPreview(target)` asks the IDE to start and show it, and resolves to a line describing the result. */
-export function previewServer(cwd, openPreview) {
+export function previewServer(cwd, openPreview, tools = []) {
 	return createSdkMcpServer({
 		name: 'ide',
 		version: '1',
-		tools: [tool('preview', 'Run and test the app in the IDE, where the person watches. '
+		tools: [...tools, tool('preview', 'Run and test the app in the IDE, where the person watches. '
 			+ 'action "open" starts a preview on `target` (ios or android for Expo apps; windows, mac or linux for Electron apps; web otherwise). '
 			+ 'Then "screen" reads what is shown, with a [ref=eN] for every control; "tap", "type", "scroll" and "back" act on it and return the new screen. '
 			+ 'After changing an app, use it to check the change really works before saying it does. The web target can only be opened.', {

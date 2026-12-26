@@ -14,6 +14,7 @@ import { createOpenAIClient } from 'anyclaude-sdk';
 import { MessageQueue } from 'anyclaude-sdk/queue';
 import { loadSkillsFromFs } from 'anyclaude-sdk/skills';
 import { usage } from './plan.mjs';
+import { LOCKED_SETTING, ideTools } from './ide-tool.mjs';
 import { previewServer } from './preview-tool.mjs';
 
 const cwd = process.argv[2];
@@ -36,6 +37,8 @@ The person sees the files and your edits in the editor beside this chat. These r
 - To show or check work, use the preview tool (mcp__ide__preview). It runs phone, desktop and web apps inside the IDE.
 - Publish to a public URL only when the person asks for a link or asks to publish.
 - The pipilot_account tools reach the person's PiPilot account in the cloud: their projects, builds, deployments and media. They act on the cloud copy, not on the files open here.
+- mcp__ide__look answers from the IDE and its installed extensions: after changing code, look at "problems" for the files you changed.
+- When the person wants the IDE itself changed (a theme, setting, shortcut, extension or a new feature), do it with mcp__ide__change instead of explaining how.
 - A word like @src/app.ts in a message names a file or folder of the project: read it before you answer.
 - For work of several steps, keep a todo list with todo_write: the person watches it.
 - After you change an app that has a preview, open it and use it like a person would before you say the change works.`;
@@ -134,15 +137,18 @@ function createAgent(resume) {
 		skills,
 		onAskUser: question => ask({ type: 'question', question }),
 		messageQueue: queue,
-		mcpServers: { ide: previewServer(cwd, target => ask({ type: 'openPreview', target })), pipilot_account: accountServer },
+		mcpServers: { ide: previewServer(cwd, target => ask({ type: 'openPreview', target }), ideTools((kind, input) => ask({ type: 'ide', kind, input }))), pipilot_account: accountServer },
 		onNotice: text => send({ type: 'notice', text }),
 	});
 	agent.setPermissionHandler(async ({ tool, input }) => {
 		// Reading, planning and asking come from tools that never reach this handler, or are let through here.
-		if (mode !== 'agent' && tool !== 'mcp__ide__preview' && tool !== 'ask_user_question' && tool !== 'skill' && !READS_ACCOUNT.test(tool)) {
+		if (mode !== 'agent' && tool !== 'mcp__ide__preview' && tool !== 'mcp__ide__look' && tool !== 'ask_user_question' && tool !== 'skill' && !READS_ACCOUNT.test(tool)) {
 			return { decision: 'deny', message: `Not allowed in ${mode} mode: do not change files or run commands. Use the reading tools, then give your ${mode === 'plan' ? 'plan' : 'answer'}.` };
 		}
-		if (tool === 'ask_user_question' || tool === 'skill') return 'allow';
+		if (tool === 'ask_user_question' || tool === 'skill' || tool === 'mcp__ide__look') return 'allow';
+		// Changing the IDE outlives this project, so it is asked every time, also when the agent runs freely.
+		if (tool === 'mcp__ide__change' && input.action === 'setting' && LOCKED_SETTING.test(input.key)) return { decision: 'deny', message: 'Only the person can change that setting, in Settings: it guards what the agent and extensions may do.' };
+		if (tool === 'mcp__ide__change') return await ask({ type: 'permission', tool, input, once: true }) === 'allow' ? 'allow' : 'deny';
 		if (autoApprove || allowed.has(tool) || tool === 'mcp__ide__preview' || READS_ACCOUNT.test(tool)) return 'allow';
 		const answer = await ask({ type: 'permission', tool, input });
 		if (answer === 'always') allowed.add(tool);

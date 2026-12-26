@@ -16,6 +16,7 @@ const workspace = {
 };
 mock.module('vscode', () => ({
 	workspace,
+	commands: { registerCommand: listener },
 	extensions: { getExtension: () => mdx, onDidChange: (changed: () => void) => (extensionsChanged = changed, disposable) },
 	languages: { createLanguageStatusItem: () => ({ ...disposable }) },
 	Disposable: { from: () => disposable },

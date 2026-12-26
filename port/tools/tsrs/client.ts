@@ -65,6 +65,7 @@ export function createClient(
 	const editorTracker = new ActiveJsTsEditorTracker();
 	const projectStatus = new ProjectStatus(client, editorTracker);
 	const features = vscode.Disposable.from(editorTracker, projectStatus, registerServerCommands(output), showVersion(exe.version),
+		registerCheckFile(server),
 		registerFileReferences(server), registerPasteImports(client['documentSelector'], server, output, updatesImportsOnPaste),
 		// MDX can be enabled or disabled while tsrs runs.
 		vscode.extensions.onDidChange(registerMappers),
@@ -89,6 +90,14 @@ export function createClient(
 			await client.dispose();
 		},
 	};
+}
+
+/** The problems of one file, open in a tab or not: the client itself asks only for the files on screen. */
+function registerCheckFile(server: () => Promise<{ sendRequest(method: string, params: unknown): Promise<unknown> }>) {
+	return vscode.commands.registerCommand('_typescript.checkFile', async (uri: string) => {
+		const report = await (await server()).sendRequest('textDocument/diagnostic', { textDocument: { uri } }) as { items?: { severity?: number; message: string; range: { start: { line: number } } }[] };
+		return (report.items ?? []).map(({ severity, message, range }) => ({ severity: (severity ?? 1) - 1, message, line: range.start.line }));
+	});
 }
 
 function showVersion(version: string) {
