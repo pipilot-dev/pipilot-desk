@@ -15,7 +15,7 @@ const CHANGE = 'Change or use the IDE when the person asks for it. They approve 
 	+ '"setting" (`key` and `value`, null for the default; themes are workbench.colorTheme; `scope` "project" for this project only); '
 	+ '"shortcut" (`key` such as ctrl+alt+p, `id` of a command, optional `when`); '
 	+ '"rename" (`symbol` on `line` of `path` to `value`, everywhere it is used), "format" (`path`, with the project\'s formatter); '
-	+ '"extension" (build and install a small extension of the person\'s own when no setting or store extension does the job: `id` a short-name, `title`, `contributes` as in package.json, `code` one CommonJS extension.js using the vscode API with no other packages. The same id replaces it). '
+	+ '"extension" (build and install a small extension of the person\'s own when no setting or store extension does the job: `id` a short-name, `name` what people call it, `contributes` as in package.json, `code` one CommonJS extension.js using the vscode API with no other packages. The same id replaces it). '
 	+ 'Prefer a setting, then a well-known extension, then building one.';
 const string = { type: 'string' };
 
@@ -26,7 +26,7 @@ export const ideTools = ask => [['look', LOOK, {
 }], ['change', CHANGE, {
 	action: { type: 'string', enum: ['command', 'install', 'uninstall', 'setting', 'shortcut', 'rename', 'format', 'extension'] },
 	id: string, args: { type: 'array', items: {} }, key: string, value: { description: 'Any JSON value.' }, scope: { type: 'string', enum: ['user', 'project'] },
-	when: string, path: string, line: { type: 'integer' }, symbol: string, title: string, contributes: { type: 'object' }, code: string,
+	when: string, path: string, line: { type: 'integer' }, symbol: string, name: string, contributes: { type: 'object' }, code: string,
 }]].map(([name, description, properties]) => tool(name, description, { type: 'object', properties, required: ['action'] }, async input => {
 	const { text, isError } = await ask(name, input) ?? { text: 'The IDE did not answer.', isError: true };
 	return { content: [{ type: 'text', text }], isError };

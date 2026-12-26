@@ -1042,7 +1042,7 @@ mod tests {
 
     #[test]
     fn force_retokenize_tokenizes_every_line_again() {
-        let extensions = exthost::scan::scan_builtin_extensions(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let lines: Vec<String> = ["let a = 1;", "/* open", "still comment */", "a;"].map(String::from).into();
         let mut tokens = Tokenization::new(languages.grammars.grammar("typescript"));
@@ -1069,7 +1069,7 @@ mod tests {
     // Issue 116: each document compiled its own grammar (3.3 MB for TypeScript) and each token held its own scopes.
     #[test]
     fn documents_share_the_grammar_and_tokens_share_their_scopes() {
-        let extensions = exthost::scan::scan_builtin_extensions(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let grammar = languages.grammars.grammar("typescript").unwrap();
         assert!(Rc::ptr_eq(&grammar, &languages.grammars.grammar("typescript").unwrap()));
@@ -1080,7 +1080,7 @@ mod tests {
 
     #[test]
     fn background_tokenization_can_resume_after_the_editor_detaches() {
-        let extensions = exthost::scan::scan_builtin_extensions(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let lines: Vec<String> = (0..200).map(|line| format!("let a{line} = {line};")).collect();
         let tokens = Tokenization::new(languages.grammars.grammar("typescript"));
@@ -1094,7 +1094,7 @@ mod tests {
     /// down, line by line, as far as the lines are read.
     #[test]
     fn an_unchanged_end_state_stops_the_retokenizing() {
-        let extensions = exthost::scan::scan_builtin_extensions(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let mut lines: Vec<String> = ["let a = 1;", "let b = 2;", "let c = 3;", "let d = 4;"].map(String::from).into();
         let mut tokens = Tokenization::new(languages.grammars.grammar("typescript"));
@@ -1120,7 +1120,7 @@ mod tests {
     /// keeps no accurate tokens (`hasAccurateTokensForLine`).
     #[test]
     fn only_the_first_untrusted_line_is_cheap_to_tokenize() {
-        let extensions = exthost::scan::scan_builtin_extensions(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let lines: Vec<String> = ["let a = 1;", "let b = 2;", "let c = 3;"].map(String::from).into();
         let tokens = Tokenization::new(languages.grammars.grammar("typescript"));
@@ -1136,7 +1136,7 @@ mod tests {
     /// state guessed from the less indented lines above, without the lines between; the background tokenizes them again.
     #[test]
     fn lines_in_view_past_the_tokenized_ones_are_tokenized_from_a_guessed_state() {
-        let extensions = exthost::scan::scan_builtin_extensions(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let lines: Vec<String> = (0..5000).flat_map(|index| [format!("class C{index} {{"), "  run() {".into(), "    return `a${b}`;".into(), "  }".into(), "}".into()]).collect();
         let scopes = |tokens: &Tokenization, line: usize| tokens.lines.borrow().tokens[line].iter().map(|token| token.scopes.names().join(" ")).collect::<Vec<_>>();
@@ -1155,7 +1155,7 @@ mod tests {
     /// Each line's brackets are found again after an edit to it, and after a retokenizing that changed its tokens.
     #[test]
     fn a_line_s_brackets_are_read_again_when_its_text_or_tokens_change() {
-        let extensions = exthost::scan::scan_builtin_extensions(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let mut lines: Vec<String> = ["f(1);", "g(2);"].map(String::from).into();
         let mut tokens = Tokenization::new(languages.grammars.grammar("typescript"));
@@ -1172,7 +1172,7 @@ mod tests {
     /// bracket colors on the next read, though no background tokenization is left to run.
     #[test]
     fn brackets_follow_lines_tokenized_after_the_pairs_were_read() {
-        let extensions = exthost::scan::scan_builtin_extensions(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let theme = load_theme(&extensions, "Dark Modern").unwrap();
         let lines: Vec<String> = (0..BRACKET_TOKENIZE_LINES + 10).map(|_| "f(1);".to_owned()).collect();
@@ -1188,7 +1188,7 @@ mod tests {
     /// their token colors; with `independentColorPoolPerBracketType` each kind of bracket counts its own levels.
     #[test]
     fn bracket_colors_follow_the_colorization_options() {
-        let extensions = exthost::scan::scan_builtin_extensions(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let theme = load_theme(&extensions, "Dark Modern").unwrap();
         let lines = vec!["f([(1)]);".to_owned()];
@@ -1222,7 +1222,7 @@ mod tests {
 
     #[test]
     fn bracket_redraw_refreshes_edited_text_outside_the_viewport() {
-        let extensions = exthost::scan::scan_builtin_extensions(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let theme = load_theme(&extensions, "Dark Modern").unwrap();
         let mut lines = vec!["f(1);".to_owned(); 80];
@@ -1248,7 +1248,7 @@ mod tests {
 
     #[test]
     fn bracket_redraw_keeps_lookahead_at_the_viewport_edge() {
-        let extensions = exthost::scan::scan_builtin_extensions(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let theme = load_theme(&extensions, "Dark Modern").unwrap();
         let mut lines = vec!["f(1);".to_owned(); 80];
@@ -1287,7 +1287,7 @@ mod tests {
     #[ignore]
     fn typing_latency_on_a_large_file() {
         let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
-        let extensions = exthost::scan::scan_builtin_extensions(&app_root.join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&app_root.join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let theme = load_theme(&extensions, "Dark Modern").unwrap();
         let source = std::fs::read_to_string(app_root.join("src/vs/editor/common/model/textModel.ts")).unwrap();
@@ -1447,7 +1447,7 @@ mod tests {
     #[ignore]
     fn typing_latency_on_a_large_file_with_tree_sitter() {
         let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
-        let extensions = exthost::scan::scan_builtin_extensions(&app_root.join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&app_root.join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let theme = load_theme(&extensions, "Dark Modern").unwrap();
         let source = std::fs::read_to_string(app_root.join("src/vs/editor/common/model/textModel.ts")).unwrap();
@@ -1542,7 +1542,7 @@ mod tests {
     #[test]
     fn colorize_fixtures_match_the_reference() {
         let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
-        let extensions = exthost::scan::scan_builtin_extensions(&app_root.join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&app_root.join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let defaults = extensions.iter().find(|extension| extension.location.ends_with("theme-defaults")).unwrap();
         let themes: Vec<_> = THEMES
@@ -1592,7 +1592,7 @@ mod tests {
     #[test]
     fn edits_drop_stale_tokens_and_brackets() {
         let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
-        let extensions = exthost::scan::scan_builtin_extensions(&app_root.join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&app_root.join("extensions")).unwrap();
         let languages = Languages::new(&extensions);
         let theme = load_theme(&extensions, "Dark Modern").unwrap();
         let path = std::env::temp_dir().join(format!("code-gpui-tokens-{}.ts", std::process::id()));

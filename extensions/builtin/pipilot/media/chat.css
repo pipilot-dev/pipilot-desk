@@ -118,7 +118,6 @@ summary>svg:last-child,.changed summary>svg:first-child{color:var(--faint);trans
 .steps>summary{display:flex;align-items:center;gap:9px;padding:3px;min-width:0;color:var(--soft)}.steps>summary:hover{color:var(--text)}
 .sum{display:flex;align-items:center;gap:9px;min-width:0}.sum b{font-weight:560;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sum code{background:none;padding:0;font-size:13.5px}
 .total{color:var(--faint);font-size:.9em;white-space:nowrap;padding:1px 8px;border-radius:20px;background:var(--lift)}.total:empty{display:none}
-.steps.live>summary b{animation:glint 1s ease-in-out infinite alternate}
 .failed{color:var(--bad);font-weight:560;white-space:nowrap}.failed:empty{display:none}
 .rows{margin-top:8px;border:1px solid var(--line);border-radius:12px;background:var(--raise);overflow:hidden}
 .rows>*+*{border-top:1px solid var(--line)}.rows>.live{animation:arrive .22s ease-out}
@@ -131,7 +130,7 @@ summary>svg:last-child,.changed summary>svg:first-child{color:var(--faint);trans
 .skipped{color:var(--faint)}
 .glyph{color:var(--faint);display:grid;place-items:center}
 .detail{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--faint)}
-.step.live b{animation:glint 1s ease-in-out infinite alternate}.live .glyph{color:var(--ember)}
+.step.live .glyph,.steps.live>summary .glyph{color:var(--ember)}
 .flat>summary{cursor:default}.flat>summary>svg:last-child{visibility:hidden}
 .bad .glyph{color:var(--bad)}
 .output{margin:0;font:13px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--soft);max-height:280px;overflow-y:auto}

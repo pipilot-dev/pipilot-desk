@@ -2366,7 +2366,7 @@ mod tests {
     #[test]
     fn resolved_colors_match_the_reference_workbench_variables() {
         let root = Path::new(env!("VSCODE_SRC")).to_path_buf();
-        let extensions = exthost::scan::scan_builtin_extensions(&root.join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&root.join("extensions")).unwrap();
         let themes = [
             ("dark", "Dark Modern"), ("light", "Light Modern"), ("hc", "Default High Contrast"), ("hclight", "Default High Contrast Light"),
             ("abyss", "Abyss"), ("kimbie", "Kimbie Dark"), ("monokai", "Monokai"), ("dimmed", "Monokai Dimmed"), ("quiet", "Quiet Light"),
@@ -2393,7 +2393,7 @@ mod tests {
 
     #[test]
     fn every_builtin_theme_loads_with_token_colors() {
-        let extensions = exthost::scan::scan_builtin_extensions(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
+        let extensions = exthost::scan::scan_upstream_builtins(&Path::new(env!("VSCODE_SRC")).join("extensions")).unwrap();
         let mut loaded = 0;
         for extension in &extensions {
             for contribution in extension.description["contributes"]["themes"].as_array().into_iter().flatten() {

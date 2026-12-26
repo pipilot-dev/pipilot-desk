@@ -148,14 +148,14 @@ function zip(files) {
 }
 const xml = text => String(text).replace(/[<>&"]/g, c => `&#${c.charCodeAt(0)};`);
 
-async function makeExtension(context, { id, title, contributes = {}, code }) {
+async function makeExtension(context, { id, name: called, contributes = {}, code }) {
 	const name = String(id ?? '').replace(/^made\./, '');
 	if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(name)) throw new Error('`id` must be a short name such as word-count: small letters, digits and hyphens.');
 	if (!code?.trim()) throw new Error('Give the `code` of extension.js.');
 	try { new Function('require', 'module', 'exports', code); } catch (error) { throw new Error(`The code does not parse: ${error.message}`); }
 	const full = `made.${name}`;
 	const [major = 0, minor = 0] = String(extensions.getExtension(full)?.packageJSON.version ?? '0.0').split('.').map(Number);
-	const manifest = { name, displayName: title ?? name, description: 'Made by PiPilot for you.', version: `${major}.${minor + 1}.0`, publisher: 'made', engines: { vscode: '^1.90.0' }, main: './extension.js', activationEvents: ['onStartupFinished'], contributes };
+	const manifest = { name, displayName: called ?? name, description: 'Made by PiPilot for you.', version: `${major}.${minor + 1}.0`, publisher: 'made', engines: { vscode: '^1.90.0' }, main: './extension.js', activationEvents: ['onStartupFinished'], contributes };
 	const folder = path.join(own(context), name);
 	await fs.promises.mkdir(folder, { recursive: true });
 	await fs.promises.writeFile(path.join(folder, 'package.json'), JSON.stringify(manifest, null, 2));

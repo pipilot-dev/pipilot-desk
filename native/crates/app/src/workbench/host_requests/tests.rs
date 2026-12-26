@@ -590,7 +590,7 @@ fn tokens_at_position_answers_the_token_of_an_open_model(cx: &mut TestAppContext
 fn full_syntax_highlighting_tokenizes_with_the_theme(cx: &mut TestAppContext) {
     let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
     let theme = load_theme(&[scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap()], "Dark Modern").unwrap();
-    let languages = Languages::new(&exthost::scan::scan_builtin_extensions(&app_root.join("extensions")).unwrap());
+    let languages = Languages::new(&exthost::scan::scan_upstream_builtins(&app_root.join("extensions")).unwrap());
     let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, languages, crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx));
     let ask = |source: &str, language: &str, cx: &mut VisualTestContext| {
         let args = [json!(source), json!(language)];
