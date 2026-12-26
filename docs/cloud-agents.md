@@ -6,8 +6,8 @@ A chat and its project move to a sandbox, the agent goes on there with this comp
 
 1. `extensions/builtin/pipilot/cloud.js` asks the person, then tells the agent process to stop and hand over (`handOver` in `extensions/pipilot-engine/main.mjs`).
 2. `Changes.snapshot` records the folder, and `bundle.js` packs it with the chat. `archive.js` writes and reads the `.tar.gz`.
-3. The run is created, the archive uploaded, the agent there started: `node engine.js /work --cloud`, the same agent with `cloud-run.mjs`.
-4. `watch` reads the run's messages from the last one seen and hands them to the chat, which draws them like its own.
+3. The run is created, and the archive goes straight into its sandbox in pieces of 1 MB (`upload`), from where it got to after a break. PiPilot's database and storage never hold project files. Then the agent there starts: `node engine.js /work --cloud`, the same agent with `cloud-run.mjs`.
+4. `watch` reads the run's messages from the last one seen and hands them to the chat, which draws them like its own. They also tell the status, sooner than the API does.
 5. "Bring changes back" ends the run, downloads the result and merges it into the folder. The chat goes on here.
 
 The cloud icon in the activity bar lists the runs of the account (`pipilot.cloudRuns`). A strip above the message box shows the one of this folder.
@@ -35,3 +35,7 @@ It reads one JSON message a line. The supervisor sends the first:
 `{ "type": "start", "sessionId", "turnId"?, "tier", "mode", "prompt"?: { "text", "images"? }, "autoApprove", "leftOut": [path], "restarted"?: true }`
 
 `sessionId`, `turnId` and `leftOut` come from `run.json` in the upload, the rest from the `start` call. Without a prompt the agent carries on with the last one of the chat. After a crash the supervisor sends the same message with `restarted`, and the agent goes on with what it had saved.
+
+Then come the person's messages. A `prompt` has an `id`. The agent answers `delivered` with that `id` when it starts on it, and keeps the ids it knows on disk, so a prompt that is sent twice runs once. `busy: false` comes only when nothing waits any more. `question` has a `title`, `permission` a `tool`, for lists that show what is asked.
+
+It calls the model at `PIPILOT_LLM_BASE` + `/chat/completions`, and nothing else of the platform that it depends on. `PIPILOT_API_ROOT` and `PIPILOT_SUPABASE_URL` are only read to look for connected services, which the run's token does not open.

@@ -19,7 +19,7 @@ export type Step = { text?: string; call?: Call; hold?: Promise<unknown> };
 export type Seen = { turn: string; token: string; said: string; system: string; messages: { role: string; content: unknown }[]; tools: string[] };
 type Run = {
 	runId: string; name: string; baseId: string; sha256: string; clientId: string; status: string; createdAt: string; home: string; work: string; token: string;
-	events: { seq: number; at: string; message: { type: string; [key: string]: unknown } }[]; child?: ChildProcess; archive?: Buffer; result?: Buffer; changed?: object[]; sent: Set<string>; start?: object; ending?: boolean;
+	events: { seq: number; at: string; message: { type: string; [key: string]: unknown } }[]; child?: ChildProcess; archive?: Buffer; result?: Buffer; changed?: object[]; sent: Set<string>; start?: object; ending?: boolean; upload: Buffer; written: object[];
 };
 
 export function standIn(port = 0) {
@@ -46,7 +46,9 @@ export function standIn(port = 0) {
 			if (message.type === 'answered') run.status = 'working';
 		});
 		child.on('exit', () => { if (run.child === child && !run.ending) { if (restarted) run.status = 'failed'; else launch(run, true); } });
-		child.stdin!.write(`${JSON.stringify({ type: 'start', ...run.start, restarted })}\n`);
+		child.stdin!.write(`${JSON.stringify({ type: 'start', ...run.start, ...(restarted ? { restarted } : {}) })}\n`);
+		// The real supervisor sends again what it is not sure of; here that is everything.
+		if (restarted) for (const message of run.written) child.stdin!.write(`${JSON.stringify(message)}\n`);
 	}
 	async function finish(run: Run) {
 		run.ending = true;
@@ -86,7 +88,7 @@ export function standIn(port = 0) {
 			let run = [...runs.values()].find(({ clientId }) => clientId === body.clientId);
 			if (!run) {
 				const home = mkdtempSync(join(tmpdir(), 'pp-cloud-'));
-				run = { runId: randomUUID(), home, work: join(home, 'work'), token: `run-${randomUUID()}`, status: 'uploading', createdAt: new Date().toISOString(), events: [], sent: new Set(), ...body as object } as unknown as Run;
+				run = { runId: randomUUID(), home, work: join(home, 'work'), token: `run-${randomUUID()}`, status: 'uploading', createdAt: new Date().toISOString(), events: [], sent: new Set(), upload: Buffer.alloc(0), written: [], ...body as object } as unknown as Run;
 				runs.set(run.runId, run);
 			}
 			return Response.json({ runId: run.runId, uploadUrl: `${origin}/upload/${run.runId}`, uploadHeaders: { 'x-upload': 'yes' } });
@@ -96,8 +98,7 @@ export function standIn(port = 0) {
 		switch (act) {
 			case 'get': return Response.json({ run: shown(run) });
 			case 'start': {
-				if (!run.archive) return fail(400, 'bad_request', 'Nothing was uploaded');
-				if (hash(run.archive) !== run.sha256) return fail(400, 'bad_request', 'The upload is damaged');
+				if (!run.archive) return fail(400, 'bad_request', 'The upload has not finished');
 				const packed = unpack(run.archive);
 				for (const [name, { data, run: executable }] of packed) {
 					const place = name.startsWith('project/') ? join(run.work, name.slice(8)) : name.startsWith('session/') ? join(run.home, '.pipilot/sessions', name.slice(8)) : undefined;
@@ -119,16 +120,41 @@ export function standIn(port = 0) {
 				return Response.json({ events: run.events.slice(after, after + 500), status: run.status, more: run.events.length > after + 500 });
 			}
 			case 'send': {
-				if (!run.sent.has(body.id)) { run.sent.add(body.id); run.child!.stdin!.write(`${JSON.stringify(body.message)}\n`); }
+				if (!run.sent.has(body.id)) { run.sent.add(body.id); if ((body.message as { type: string }).type === 'prompt') run.written.push(body.message); run.child!.stdin!.write(`${JSON.stringify(body.message)}\n`); }
 				// The message arrived and the answer to it did not.
 				if (lost >= 0) { control.drop.splice(lost, 1); return new Response(null, { status: 599 }); }
 				return Response.json({ ok: true });
 			}
-			case 'finish': await finish(run); return Response.json({ status: run.status });
+			case 'finish':
+				if (run.status !== 'finished') await finish(run);
+				// Packing took longer than the connection lasted.
+				if (lost >= 0) { control.drop.splice(lost, 1); return new Response('<html>', { status: 524 }); }
+				return Response.json({ status: run.status });
 			case 'result': return Response.json({ resultUrl: `${origin}/result/${run.runId}`, sha256: hash(run.result!), bytes: run.result!.length, changed: run.changed });
 			case 'delete': run.ending = true; run.child?.kill(); runs.delete(run.runId); return Response.json({ ok: true });
 		}
 		return fail(400, 'bad_request', 'Unknown act');
+	}
+	/** The sandbox's own address: pieces at an offset, how far it got, and `/done`. */
+	async function upload(request: Request) {
+		const { pathname, searchParams } = new URL(request.url);
+		if (request.headers.get('authorization') || request.headers.get('x-upload') !== 'yes') return Response.json({ error: 'Not allowed.' }, { status: 401 });
+		const [, , runId, done] = pathname.split('/');
+		const run = runs.get(runId)!;
+		if (request.method === 'GET') return Response.json({ bytes: run.upload.length, prepared: !!run.archive });
+		if (done) {
+			if (hash(run.upload) !== run.sha256) return Response.json({ error: 'The upload was damaged on the way.' }, { status: 400 });
+			run.archive = run.upload;
+			return Response.json({ ok: true });
+		}
+		const offset = Number(searchParams.get('offset'));
+		const piece = Buffer.from(await request.arrayBuffer());
+		if (piece.length > 1 << 20) return new Response('<html>', { status: 502 });
+		if (offset > run.upload.length) return Response.json({ error: 'Chunk out of order.', bytes: run.upload.length }, { status: 409 });
+		if (offset === run.upload.length) run.upload = Buffer.concat([run.upload, piece]);
+		const lost = control.drop.indexOf('upload');
+		if (lost >= 0) { control.drop.splice(lost, 1); return new Response('<html>', { status: 502 }); }
+		return Response.json({ bytes: run.upload.length });
 	}
 	async function model(request: Request) {
 		const { messages, tools } = await request.json() as { messages: Seen['messages']; tools?: { function: { name: string } }[] };
@@ -149,7 +175,7 @@ export function standIn(port = 0) {
 			const { pathname } = new URL(request.url);
 			if (pathname === '/api/cloud/desk_runs') return api(request);
 			if (pathname.endsWith('/chat/completions')) return model(request);
-			if (pathname.startsWith('/upload/')) { if (request.headers.get('authorization') || request.headers.get('x-upload') !== 'yes') return new Response(null, { status: 403 }); runs.get(pathname.slice(8))!.archive = Buffer.from(await request.arrayBuffer()); return new Response(); }
+			if (pathname.startsWith('/upload/')) return upload(request);
 			if (pathname.startsWith('/result/')) return new Response(runs.get(pathname.slice(8))!.result as never);
 			if (pathname.includes('prompt_quota_get')) return Response.json({ pilot_used: 0, lite_used: 0 });
 			if (pathname.includes('billing')) return Response.json({ plan: 'pilot' });

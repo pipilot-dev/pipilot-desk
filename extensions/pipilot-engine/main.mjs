@@ -17,11 +17,13 @@ import { usage } from './plan.mjs';
 import { LOCKED_SETTING, ideTools } from './ide-tool.mjs';
 import { previewServer } from './preview-tool.mjs';
 import { computerTool } from './computer-tool.mjs';
-import { ADDENDUM as CLOUD_ADDENDUM, carryOn, saved, useRunToken } from './cloud-run.mjs';
+import { ADDENDUM as CLOUD_ADDENDUM, carryOn, saved, savedLength, useRunToken } from './cloud-run.mjs';
 
 const cwd = process.argv[2];
 const cloud = process.argv.includes('--cloud');
 if (cloud) useRunToken();
+// The runs in the cloud have an address of their own: the website's does not know them.
+const CLOUD_ROOT = process.env.PIPILOT_API_ROOT ? API_ROOT : 'https://core.pipilot.dev';
 process.chdir(cwd);
 const send = message => process.stdout.write(`${JSON.stringify(message)}\n`);
 // Only protocol lines go to stdout.
@@ -113,21 +115,27 @@ let plan = null;
 let chargedSincePlan = 0;
 function newTurn(id = crypto.randomUUID()) { turnId = id; turnSent = false; chargedSincePlan++; keep(); }
 /** In the cloud, what a restart needs. */
-const keep = () => { if (cloud) saved.write({ turnId, running, asked: [...waiting.keys()], queued: queue.list().map(message => queue.prompts.get(message.id)) }); };
+const taken = new Set();
+let current;
+const nowOn = prompt => { if (cloud) current = prompt.hidden ? undefined : { prompt, after: savedLength(sessionId) }; };
+const keep = () => { if (cloud) saved.write({ turnId, running, current, taken: [...taken], asked: [...waiting.keys()], queued: queue.list().map(message => queue.prompts.get(message.id)) }); };
 // Messages sent while the agent works. It takes one per step, and each is a prompt of its own: the new id is made when
 // the agent takes the message, so every one delivered is charged once and a removed one is not. Nothing is delivered
 // before the current id has gone out on a model call, or that prompt would go uncharged.
 class PromptQueue extends MessageQueue {
 	prompts = new Map();
-	add(prompt) { const id = this.push(contentOf(prompt)); this.prompts.set(id, prompt); keep(); return id; }
+	/** A prompt keeps the id it came with; one without gets the queue's. */
+	add(prompt) { const id = this.push(contentOf(prompt)); prompt.id ??= id; this.prompts.set(id, prompt); keep(); return prompt.id; }
+	drop(id) { const message = this.list().find(waiting => this.prompts.get(waiting.id).id === id); return !!message && this.remove(message.id); }
 	shift() {
 		if (!turnSent) return undefined;
 		const message = super.shift();
 		if (message) {
-			newTurn();
 			const prompt = this.prompts.get(message.id);
+			nowOn(prompt);
+			newTurn();
 			mode = prompt.mode;
-			send({ type: 'delivered', id: message.id });
+			send({ type: 'delivered', id: prompt.id });
 			send(shown(prompt));
 		}
 		return message;
@@ -159,7 +167,7 @@ function createAgent(resume) {
 		addendum: cloud ? CLOUD_ADDENDUM(leftOut) : ADDENDUM + (computerUse ? COMPUTER_ON : COMPUTER_OFF),
 		headers: modelHeaders,
 		skills,
-		onAskUser: question => ask({ type: 'question', question }),
+		onAskUser: question => ask({ type: 'question', title: question.question, question }),
 		messageQueue: queue,
 		// The IDE's tools need the person's computer. The account's own need their sign-in, and one of them publishes to
 		// the web, where nobody is there to approve it.
@@ -219,11 +227,14 @@ async function run(prompt, turn) {
 	refreshTools();
 	running = true;
 	mode = prompt.mode;
+	// Saved before anything is said about it: a restart must not lose the prompt or charge it again.
+	nowOn(prompt);
+	newTurn(turn);
 	send({ type: 'busy', busy: true });
-	if (!prompt.hidden) send(shown(prompt));
+	if (prompt.id !== undefined) send({ type: 'delivered', id: prompt.id });
+	if (!prompt.hidden && !prompt.again) send(shown(prompt));
 	try {
 		token = (await currentSession()).access_token;
-		newTurn(turn);
 		if (!agent) createAgent(false);
 		const current = agent;
 		for await (const event of current.run(contentOf(prompt))) {
@@ -241,7 +252,6 @@ async function run(prompt, turn) {
 		const [next] = queue.list();
 		if (next) {
 			queue.remove(next.id);
-			send({ type: 'delivered', id: next.id });
 			void run(queue.prompts.get(next.id));
 		} else {
 			showUsage().catch(() => {});
@@ -290,15 +300,18 @@ function replay(transcript) {
 
 const handlers = {
 	account,
-	prompt: async ({ text, images, mode: chosen }) => {
+	prompt: async ({ id, text, images, mode: chosen }) => {
 		if (cloud) await started;
-		const prompt = { text, images: images ?? [], mode: Object.hasOwn(MODES, chosen) ? chosen : 'agent' };
+		// Sent again because it was not certain that it came.
+		if (id !== undefined && taken.has(id)) return;
+		if (id !== undefined) taken.add(id);
+		const prompt = { id, text, images: images ?? [], mode: Object.hasOwn(MODES, chosen) ? chosen : 'agent' };
 		if (!running) return run(prompt);
 		// Refused here because the server's refusal would end the run that is under way.
 		if (promptsLeft() - queue.size <= 0) { send({ type: 'returned', texts: [text] }); send({ type: 'notice', text: 'You have no prompts left today for another message. The current work continues.' }); return; }
 		send({ type: 'queued', id: queue.add(prompt), text });
 	},
-	unqueue: ({ id }) => { if (queue.remove(id)) { keep(); send({ type: 'unqueued', id }); } },
+	unqueue: ({ id }) => { if (queue.drop(id)) { keep(); send({ type: 'unqueued', id }); } },
 	answer: ({ id, value }) => {
 		// The IDE shows its own answers at once; it learns of one from the cloud when it reads the run again.
 		if (cloud && waiting.has(id)) send({ type: 'answered', id, value });
@@ -316,12 +329,15 @@ const handlers = {
 		leftOut = Array.isArray(missing) ? missing.map(String) : [];
 		await loadSkills();
 		const before = restarted ? saved.read() : undefined;
+		for (const known of before?.taken ?? []) taken.add(known);
 		// Whoever asked these is gone.
 		for (const asked of before?.asked ?? []) send({ type: 'answered', id: asked });
 		for (const waitingPrompt of before?.queued ?? []) send({ type: 'queued', id: queue.add(waitingPrompt), text: waitingPrompt.text });
 		createAgent(!!await store.get(id));
 		if (before && !before.running) { send({ type: 'busy', busy: false }); begun(); return; }
-		const work = before || !prompt ? run({ text: carryOn(!!before), images: [], mode, hidden: true }, before?.turnId ?? turn) : run({ text: prompt.text, images: prompt.images ?? [], mode });
+		// It stopped before the prompt was in the saved chat: that prompt starts over, on its first charge.
+		const lost = before?.current && savedLength(id) <= before.current.after ? before.current.prompt : undefined;
+		const work = lost ? run({ ...lost, id: undefined, again: true }, before.turnId) : before || !prompt ? run({ text: carryOn(!!before), images: [], mode, hidden: true }, before?.turnId ?? turn) : run({ text: prompt.text, images: prompt.images ?? [], mode });
 		begun();
 		await work;
 	},
@@ -336,10 +352,10 @@ const handlers = {
 		send({ type: 'handedOver', id, sessionId: sessionId ?? newSessionId(), turnId: working ? turn : undefined, working, tier, queued });
 	},
 	/** A call of the cloud API with the person's sign-in, which never leaves this process. */
-	cloud: async ({ id, body }) => {
+	cloud: async ({ id, body, seconds = 45 }) => {
 		let answer;
 		try {
-			const response = await fetch(`${API_ROOT}/api/cloud/desk_runs`, { method: 'POST', signal: AbortSignal.timeout(45_000), headers: { Authorization: `Bearer ${(await currentSession()).access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+			const response = await fetch(`${CLOUD_ROOT}/api/cloud/desk_runs`, { method: 'POST', signal: AbortSignal.timeout(seconds * 1000), headers: { Authorization: `Bearer ${(await currentSession()).access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 			answer = { status: response.status, data: await response.json().catch(() => undefined) };
 		} catch (error) { answer = { status: error instanceof NotSignedIn ? 401 : 0, data: { error: error.message, code: error instanceof NotSignedIn ? 'signed_out' : 'unavailable' } }; }
 		send({ type: 'cloud', id, ...answer });

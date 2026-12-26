@@ -7,7 +7,10 @@ import path from 'node:path';
 
 const file = () => path.join(os.homedir(), '.pipilot', 'cloud-run.json');
 
-/** What was going on: the id the current prompt is charged under, whether it is still being worked on, what waits. */
+/**
+ * What was going on: the id the current prompt is charged under, whether it is still being worked on, what waits, which
+ * messages came, and the current prompt with the length of the saved chat before it.
+ */
 export const saved = {
 	read() { try { return JSON.parse(fs.readFileSync(file(), 'utf8')); } catch { return undefined; } },
 	write(state) {
@@ -36,6 +39,11 @@ The person moved this work from their computer to this sandbox and may be away. 
 - Dependencies may not be installed yet: install them when you need them.
 - For work of several steps, keep a todo list with todo_write: the person sees it when they come back.${leftOut.length ? `
 - These files were left out because they may hold secrets: ${leftOut.join(', ')}. Do not guess what is in them, and say so when something needs them.` : ''}`;
+
+/** How many messages of the chat are saved: a prompt that came later is not among them. */
+export function savedLength(sessionId) {
+	try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.pipilot', 'sessions', `${sessionId.replace(/[^A-Za-z0-9_-]/g, '')}.json`), 'utf8')).transcript.length; } catch { return 0; }
+}
 
 /** What the model reads when it carries on. The tags keep it out of the conversation the person sees. */
 export const carryOn = restarted => `<pipilot-mode>${restarted ? 'You were interrupted and started again.' : 'The person moved this work to the cloud while you were busy with it.'} Look at the state of the files, then carry on with the task of this conversation where it stopped.</pipilot-mode>`;

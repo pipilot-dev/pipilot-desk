@@ -2,6 +2,7 @@
 // back. Only the cloud's API and the model are stand-ins (cloud-stand-in.ts).
 import { afterEach, beforeAll, beforeEach, expect, mock, setDefaultTimeout, test } from 'bun:test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os, { tmpdir } from 'node:os';
@@ -243,6 +244,49 @@ test('the agent there starts again where it stopped, on the same prompt', async 
 	expect(turns()).toBe(1);
 });
 
+for (const [when, saved] of [['once it is in the saved chat', true], ['before it is', false]] as const) test(`a prompt survives a crash ${when}, and runs once`, async () => {
+	cloud.control.model = said => ({ text: `Heard ${said}.` });
+	await ide.cloud.start({ text: 'Go' });
+	await settled();
+	cloud.control.model = () => ({ hold: new Promise(() => {}) });
+	await ide.cloud.send({ type: 'prompt', text: 'Paint it blue', mode: 'agent' });
+	await until('it works on it', () => cloud.seen.length === 2);
+	// A second one waits behind it.
+	await ide.cloud.send({ type: 'prompt', text: 'Then sweep', mode: 'agent' });
+	await until('the next waits', () => ide.chat.queued.length === 1);
+	if (!saved) {
+		// As if it had stopped a moment earlier.
+		const [state, chat] = [join(run().home, '.pipilot/cloud-run.json'), join(run().home, '.pipilot/sessions', readdirSync(join(run().home, '.pipilot/sessions'))[0])];
+		const { current } = JSON.parse(readFileSync(state, 'utf8'));
+		const row = JSON.parse(readFileSync(chat, 'utf8'));
+		writeFileSync(chat, JSON.stringify({ ...row, transcript: row.transcript.slice(0, current.after) }));
+	}
+	cloud.control.model = (said, _after, { messages }) => ({ text: `${JSON.stringify(messages).split('Paint it blue').length - 1} time, ${said.includes('interrupted') ? 'carried on' : said}. ` });
+	run().child!.kill('SIGKILL');
+	await until('both answers', () => said().includes('Then sweep.'));
+	await settled();
+	expect(said()).toContain(saved ? '1 time, carried on.' : '1 time, Paint it blue.');
+	expect(cloud.seen.filter(({ said }) => said.includes('Then sweep')).length).toBe(1);
+	// The restarted work goes on the charge it had.
+	expect(cloud.seen[2].turn).toBe(cloud.seen[1].turn);
+	expect(turns()).toBe(3);
+	expect(ide.chat.story.filter((event: { type: string }) => event.type === 'user').map((event: { text: string }) => event.text)).toEqual(['Go', 'Paint it blue', 'Then sweep']);
+	expect(ide.chat.queued).toEqual([]);
+});
+
+test('a weak connection costs time, not work', async () => {
+	// Too random to shrink: several pieces.
+	writeFileSync(join(ide.project, 'photo.bin'), randomBytes(3_500_000));
+	cloud.control.drop = ['upload', 'upload', 'finish'];
+	cloud.control.model = (_said, after) => after ? { text: 'Done.' } : { call: { name: 'write_file', input: { path: 'b.txt', content: 'b\n' } } };
+	await ide.cloud.start({ text: 'Go' });
+	await settled();
+	expect(unpack(run().archive).get('project/photo.bin').data.equals(readFileSync(join(ide.project, 'photo.bin')))).toBe(true);
+	await ide.cloud.bringBack();
+	expect(cloud.control.drop).toEqual([]);
+	expect(readFileSync(join(ide.project, 'b.txt'), 'utf8')).toBe('b\n');
+});
+
 test('the IDE can close and open again while the agent works', async () => {
 	let release = () => {};
 	const hold = new Promise<void>(resolve => { release = resolve; });
@@ -262,10 +306,25 @@ test('the IDE can close and open again while the agent works', async () => {
 	expect(readFileSync(join(project, 'a.txt'), 'utf8')).toBe('a\n');
 });
 
+test('a deleted run gives way to the chat as it left, or a new one', async () => {
+	cloud.control.model = said => ({ text: `Heard ${said}.` });
+	await ide.cloud.start({ text: 'There' });
+	await settled();
+	await ide.cloud.remove(ide.cloud.run);
+	expect([cloud.runs.size, ide.chat.story.length, ide.cloud.run]).toEqual([0, 0, undefined]);
+	ide.say({ type: 'prompt', text: 'Here' });
+	await until('an answer', () => said().includes('Heard Here.') && !ide.chat.busy);
+	await ide.cloud.start({ text: 'There' });
+	await settled();
+	await ide.cloud.remove(ide.cloud.run);
+	expect(said()).toBe('Heard Here.');
+	expect(existsSync(join(ide.project, 'index.html'))).toBe(true);
+});
+
 test('nothing starts without the plan, the space or a yes', async () => {
 	const none = async (reason: string) => { person.shown = []; await ide.cloud.start({ text: 'Go' }); expect(person.shown.join('\n')).toContain(reason); expect([...cloud.runs.keys()]).toEqual([]); expect(ide.cloud.run).toBeUndefined(); };
 	const limits = { ...cloud.control.limits };
-	for (const [change, reason] of [[{ allowed: false }, 'not part of your plan'], [{ minutesUsed: 600 }, "used this month's"], [{ maxActiveRuns: 0 }, 'at a time'], [{ maxUploadBytes: 100 }, 'the cloud takes']] as const) {
+	for (const [change, reason] of [[{ allowed: false }, 'part of the Pilot plan'], [{ minutesUsed: 600 }, "used this month's"], [{ maxActiveRuns: 0 }, 'at a time'], [{ maxUploadBytes: 100 }, 'the cloud takes']] as const) {
 		cloud.control.limits = { ...limits, ...change };
 		await ide.cloud.refresh();
 		await none(reason);

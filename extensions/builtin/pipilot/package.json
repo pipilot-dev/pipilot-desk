@@ -19,7 +19,7 @@
 			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == unknown", "contents": "Connecting to PiPilot." },
 			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == signedOut", "contents": "Sign in to let PiPilot go on working in the cloud when this computer is off.\n[Sign In](command:pipilot.signIn)" },
 			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == unavailable", "contents": "The PiPilot cloud cannot be reached right now.\n[Try Again](command:pipilot.cloud.refresh)" },
-			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == plan", "contents": "Cloud agents are not part of your plan yet." },
+			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == plan", "contents": "Cloud agents are part of the Pilot plan and above: work goes on when your computer is off.\n[See Plans](https://pipilot.dev/pricing)" },
 			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == ready", "contents": "Nothing is running in the cloud.\nSend this project and its chat there, close your computer, and bring the changes back when you return.\n[Continue in the Cloud](command:pipilot.cloud.start)" }
 		],
 		"commands": [

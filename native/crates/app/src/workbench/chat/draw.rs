@@ -704,7 +704,12 @@ impl Chat {
             (hours, minutes) => format!("{hours} h {minutes} min"),
         });
         // The conversation shows what it asks; from elsewhere the strip has to say it.
-        let about = if run.shown && run.status != "failed" { None } else { Some(if run.note.is_empty() { run.name.clone() } else { run.note.clone() }) };
+        let about = match (run.shown, run.note.is_empty()) {
+            (true, _) if run.status == "waiting" => None,
+            (true, true) => None,
+            (false, true) => Some(run.name.clone()),
+            (_, false) => Some(run.note.clone()),
+        };
         let line = [time, about.filter(|about| !about.is_empty())].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
         let button = |id: &'static str, label: &'static str, message: &'static str| {
             let lift = self.ink.lift;

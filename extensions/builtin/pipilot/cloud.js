@@ -12,7 +12,14 @@ const HEARD = new Set(['user', 'text', 'tool', 'toolResult', 'permission', 'ques
 const OVER = new Set(['finished', 'failed', 'stopped']);
 const LABEL = { uploading: 'Uploading', starting: 'Starting', working: 'Working', waiting: 'Waiting for you', idle: 'Done', finished: 'Done', failed: 'Ended early', stopped: 'Stopped' };
 const ICON = { uploading: 'cloud-upload', starting: 'loading~spin', working: 'loading~spin', waiting: 'question', idle: 'pass', finished: 'pass', failed: 'warning', stopped: 'circle-slash' };
+/** How long the cloud may take. It wakes a sandbox for some of these, and packs the work for one. */
+const SECONDS = { create: 150, start: 90, events: 60, send: 90, finish: 200, result: 90 };
+const CHUNK = 1024 * 1024;
+const PLAN = 'Cloud agents are part of the Pilot plan and above.';
 const FAILED = { signed_out: 'Sign in to PiPilot first.', unavailable: 'The PiPilot cloud cannot be reached right now. Your work there is safe. Try again in a moment.' };
+
+/** What a message of the agent says about the run. The cloud's own word for it comes later. */
+const statusAfter = message => message.type === 'busy' ? message.busy ? 'working' : 'idle' : { question: 'waiting', permission: 'waiting', answered: 'working' }[message.type];
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const files = count => `${count} ${count === 1 ? 'file' : 'files'}`;
@@ -61,7 +68,7 @@ module.exports = class Cloud {
 				if (status >= 200 && status < 300 && data) resolve(data);
 				else reject(Object.assign(new Error(FAILED[data?.code] ?? (typeof data?.error === 'string' && status >= 400 && data.code ? data.error : FAILED.unavailable)), { status, code: data?.code }));
 			});
-			this.engine({ type: 'cloud', id, body: { act, ...body } });
+			this.engine({ type: 'cloud', id, seconds: SECONDS[act], body: { act, ...body } });
 		});
 	}
 	/** Messages of the agent process that are for this file. */
@@ -148,7 +155,7 @@ module.exports = class Cloud {
 	/** Moves the chat and the project. `prompt`: what to do there; without one the agent carries on. */
 	async start({ text = '', images = [], mode = 'agent' } = {}) {
 		if (this.starting) return;
-		if (!this.limits?.allowed) { vscode.window.showInformationMessage(this.limits ? 'Cloud agents are not part of your plan yet.' : FAILED.unavailable); return; }
+		if (!this.limits?.allowed) { vscode.window.showInformationMessage(this.limits ? PLAN : FAILED.unavailable); return; }
 		if (this.run) { await this.open(this.run); vscode.window.showInformationMessage('This folder already has work in the cloud. Bring it back first.'); return; }
 		const { activeRuns, maxActiveRuns, minutesUsed, minutesLimit, maxUploadBytes, maxRunMinutes } = this.limits;
 		if (maxActiveRuns >= 0 && activeRuns >= maxActiveRuns) { vscode.window.showInformationMessage(`Your plan runs ${maxActiveRuns} in the cloud at a time. Bring one back first.`); return; }
@@ -184,7 +191,7 @@ module.exports = class Cloud {
 				await vscode.workspace.saveAll(false);
 				const { tree, files: project } = await this.changes.snapshot(runKey);
 				folder = await temporary();
-				const session = await fs.promises.readFile(path.join(os.homedir(), '.pipilot', 'sessions', `${handed.sessionId}.json`)).then(data => ({ id: handed.sessionId, data }), () => undefined);
+				const session = await fs.promises.readFile(this.sessionFile(handed.sessionId)).then(data => ({ id: handed.sessionId, data }), () => undefined);
 				const name = (this.chat.state.title?.title || this.chat.story.find(event => event.type === 'user')?.text || text || path.basename(this.root)).split('\n')[0].slice(0, 80);
 				const packed = await packProject({ root: this.root, folder, files: project, take, session, cancelled, run: { name, baseId: tree, sessionId: handed.sessionId, turnId: handed.turnId, tier: handed.tier, mode } });
 				stop();
@@ -192,10 +199,7 @@ module.exports = class Cloud {
 				progress.report({ message: `Uploading ${size(packed.bytes)}` });
 				const made = await this.call('create', { name, baseId: tree, uploadBytes: packed.bytes, sha256: packed.sha256, clientId: runKey });
 				runId = made.runId;
-				const abort = new AbortController();
-				const listening = cancel.onCancellationRequested(() => abort.abort());
-				const sent = await fetch(checked(made.uploadUrl), { method: 'PUT', body: await fs.openAsBlob(packed.archive), headers: made.uploadHeaders, signal: abort.signal, redirect: 'error' }).catch(error => { stop(); throw error; }).finally(() => listening.dispose());
-				if (!sent.ok) throw new Error(`The upload failed (${sent.status}). Try again.`);
+				await this.upload(made, packed, stop, done => progress.report({ message: `Uploading ${size(packed.bytes)}, ${Math.floor(done * 100)}%` }));
 				stop();
 				progress.report({ message: 'Starting' });
 				const prompt = text.trim() || images.length ? { text: text.trim() || 'Look at this image.', images, mode } : undefined;
@@ -229,6 +233,39 @@ module.exports = class Cloud {
 		}
 	}
 
+	/** In pieces, straight into the run's sandbox. After a break it goes on from what arrived. */
+	async upload({ uploadUrl, uploadHeaders: headers }, { archive, bytes }, stop, report) {
+		checked(uploadUrl);
+		const ask = async (address, method, body) => {
+			const response = await fetch(address, { method, headers, body, redirect: 'error', signal: AbortSignal.timeout(method === 'POST' ? 180_000 : 90_000) });
+			return { ok: response.ok, status: response.status, ...await response.json().catch(() => ({})) };
+		};
+		const file = await fs.promises.open(archive, 'r');
+		try {
+			let at = 0;
+			let failed = 0;
+			while (at < bytes) {
+				stop();
+				const piece = Buffer.alloc(Math.min(CHUNK, bytes - at));
+				await file.read(piece, 0, piece.length, at);
+				let answer = await ask(`${uploadUrl}?offset=${at}`, 'PUT', piece).catch(() => undefined);
+				if (answer?.ok) { failed = 0; at = answer.bytes ?? at + piece.length; report(at / bytes); continue; }
+				if (++failed > 6 || [401, 413].includes(answer?.status)) throw new Error('The upload did not get through. Check the connection and try again.');
+				await wait(250 * 2 ** failed);
+				answer = await ask(uploadUrl, 'GET').catch(() => undefined);
+				if (answer?.ok) at = answer.bytes;
+			}
+		} finally { await file.close(); }
+		for (let tries = 0; ; tries++) {
+			stop();
+			// Asking twice does no harm: it answers the same.
+			const answer = await ask(`${uploadUrl}/done`, 'POST').catch(() => undefined);
+			if (answer?.ok) return;
+			if (answer?.status === 400 || tries === 4) throw new Error(answer?.error ?? 'The upload did not get through. Try again.');
+			await wait(1000 * 2 ** tries);
+		}
+	}
+
 	/** Shows the run in the chat: what was said here before, then everything it did since. */
 	async attach() {
 		const { run } = this;
@@ -259,14 +296,20 @@ module.exports = class Cloud {
 			try {
 				const { events, status, more } = await this.call('events', { runId: run.runId, after: this.seen, wait: 20 });
 				if (this.follow !== me) return;
+				let now;
 				for (const { seq, at, message } of events) {
 					if (!(seq > this.seen)) continue;
 					this.seen = seq;
-					if (HEARD.has(message?.type)) this.chat.post({ ...message, at: Date.parse(at) || Date.now() });
+					if (!HEARD.has(message?.type)) continue;
+					this.chat.post({ ...message, at: Date.parse(at) || Date.now() });
+					const next = statusAfter(message);
+					if (next) now = { status: next, waitingFor: next === 'waiting' ? message.title ?? message.tool : undefined };
 				}
 				if (!more) {
 					if (OVER.has(status) && this.chat.busy) this.chat.post({ type: 'busy', busy: false });
-					if (status !== run.status) this.update((await this.call('get', { runId: run.runId })).run);
+					// Beside new messages the cloud's status can be older than they are. Without any it is the latest word.
+					if (OVER.has(status) || !events.length) this.update((await this.call('get', { runId: run.runId })).run);
+					else if (now) this.update(now);
 					this.show();
 					if (OVER.has(status)) return;
 				}
@@ -293,6 +336,8 @@ module.exports = class Cloud {
 		const { run } = this;
 		if (OVER.has(run.status)) { this.chat.post({ type: 'notice', text: 'This run is over. Bring the changes back to go on here.' }); if (message.type === 'prompt') this.chat.post({ type: 'quote', text: message.text }); return; }
 		const id = crypto.randomUUID();
+		// The agent knows a prompt by it, too: one that a crash makes the cloud send twice runs once.
+		if (message.type === 'prompt') message = { ...message, id };
 		for (let tries = 0; ; tries++) {
 			// The same id again does nothing there, so a lost answer costs no second prompt.
 			try { await this.call('send', { runId: run.runId, id, message }); return; } catch (error) {
@@ -333,15 +378,9 @@ module.exports = class Cloud {
 		this.show();
 		try {
 			await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Bringing the work back' }, async progress => {
-				let { status } = run.status === 'finished' ? run : await this.call('finish', { runId: run.runId });
-				for (let i = 0; i < 90 && !OVER.has(status); i++) { await wait(2000); ({ status } = (await this.call('get', { runId: run.runId })).run); }
-				if (!OVER.has(status)) throw new Error('The cloud is still packing the changes. Try again in a minute.');
-				const { resultUrl, sha256: expected } = await this.call('result', { runId: run.runId });
+				await this.finish(run);
 				progress.report({ message: 'Downloading' });
-				const response = await fetch(checked(resultUrl), { redirect: 'error' });
-				if (!response.ok) throw new Error(`The download failed (${response.status}). Try again.`);
-				const archive = Buffer.from(await response.arrayBuffer());
-				if (sha256(archive) !== expected) throw new Error('The download arrived damaged. Try again.');
+				const archive = await this.download(run);
 				await vscode.workspace.saveAll(false);
 				await this.changes.begin();
 				folder = await temporary();
@@ -363,11 +402,39 @@ module.exports = class Cloud {
 			this.refresh();
 		}
 	}
+	/** Ends the run and has its work packed, which can take longer than a connection lasts. */
+	async finish(run) {
+		const status = () => this.call('get', { runId: run.runId }).then(answer => answer.run.status, () => undefined);
+		for (let tries = 1; ; tries++) {
+			try {
+				if ((await this.call('finish', { runId: run.runId })).status === 'finished') return;
+				throw Object.assign(new Error(run.error ? `The cloud has no result: ${run.error}` : 'The cloud has no result of this run.'), { status: 409 });
+			} catch (error) {
+				if ((error.status && error.status < 500) || tries === 4) throw error;
+				for (let i = 0, now = await status(); i < 15 && now !== 'failed'; i++, now = await status()) { if (now === 'finished') return; await wait(2000); }
+			}
+		}
+	}
+	async download(run) {
+		for (let tries = 1; ; tries++) {
+			// Each time anew: it also wakes the sandbox that holds the result.
+			const { resultUrl, sha256: expected } = await this.call('result', { runId: run.runId });
+			const address = checked(resultUrl);
+			try {
+				const response = await fetch(address, { redirect: 'error', signal: AbortSignal.timeout(900_000) });
+				if (!response.ok) throw new Error(`The download failed (${response.status}). Try again.`);
+				const archive = Buffer.from(await response.arrayBuffer());
+				if (sha256(archive) !== expected) throw new Error('The download arrived damaged. Try again.');
+				return archive;
+			} catch (error) { if (tries === 3) throw error; await wait(1000 * tries); }
+		}
+	}
+	sessionFile(id) { return path.join(os.homedir(), '.pipilot', 'sessions', `${id.replace(/[^\w-]/g, '')}.json`); }
 	/** The chat as it is now takes the place of the one that left. It belongs to this folder again. */
 	async keepSession(id, data) {
 		const row = JSON.parse(data.toString());
 		if (!Array.isArray(row?.transcript)) return;
-		const file = path.join(os.homedir(), '.pipilot', 'sessions', `${id.replace(/[^\w-]/g, '')}.json`);
+		const file = this.sessionFile(id);
 		await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
 		await fs.promises.writeFile(file, JSON.stringify({ ...row, sessionId: id, cwd: this.root }), { mode: 0o600 });
 	}
@@ -393,8 +460,8 @@ module.exports = class Cloud {
 		const shown = this.attached && this.run?.runId === runId;
 		const session = this.run?.sessionId;
 		await this.forget(runId);
-		// Back to the chat as it was before it left.
-		if (shown) await this.openChat(session);
+		// Back to the chat as it was before it left, if there was one.
+		if (shown) await this.openChat(fs.existsSync(this.sessionFile(session)) ? session : undefined);
 		this.refresh();
 	}
 
