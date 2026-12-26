@@ -72,7 +72,7 @@ fn textual_suggest_gives_each_word_once_without_the_leading_word_and_the_numbers
 #[test]
 fn the_word_automaton_finds_what_the_word_pattern_finds() {
     let root = Path::new(env!("VSCODE_SRC"));
-    let languages = Languages::new(&exthost::scan::scan_builtin_extensions(&root.join("extensions")).unwrap());
+    let languages = Languages::new(&exthost::scan::scan_upstream_builtins(&root.join("extensions")).unwrap());
     let text = std::fs::read_to_string(root.join("src/vs/base/common/strings.ts")).unwrap() + "\n.5 -1.5e3 #a.b $c <d>e</d> \u{105}\u{17c} 'x-y' \u{6f22}\u{5b57} _z_ f\u{301}g 1.5a\u{200c}b 1.5\u{200d} 2.5\u{b2}\u{b9}\u{bd}c";
     let mut automata = 0;
     for language in ["plaintext", "typescript", "javascript", "cpp", "xml", "php", "handlebars", "latex", "prompt", "css"] {

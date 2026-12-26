@@ -249,7 +249,7 @@ pub fn counted_theme_registry(id: &str, version: &str) -> (String, String, Arc<s
     let key = SigningKey::from_bytes(&seed);
     let public = key.verifying_key();
     let pin = public.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../extensions/rscode-theme");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../port/fixtures/extensions/rscode-theme");
     let mut files: Vec<_> = ["package.json", "README.md", "LICENSE", "CHANGELOG.md", "icon.png"]
         .into_iter()
         .map(|name| (format!("extension/{name}"), std::fs::read(root.join(name)).unwrap()))

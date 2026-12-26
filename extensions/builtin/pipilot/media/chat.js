@@ -20,7 +20,18 @@
 	const LOOKED = { problems: ['Checked problems', 'Checking problems'], definition: ['Found definition', 'Finding definition'], references: ['Found uses', 'Finding uses'], hover: ['Read about', 'Reading about'], symbols: ['Read outline', 'Reading outline'], extensions: ['Checked extensions', 'Checking extensions'], store: ['Searched extensions', 'Searching extensions'], commands: ['Looked up commands', 'Looking up commands'], settings: ['Read settings', 'Reading settings'], themes: ['Read themes', 'Reading themes'] };
 	const CHANGED = { command: ['Ran command', 'Running command', 'Run this IDE command?'], install: ['Installed', 'Installing', 'Install this extension?'], uninstall: ['Uninstalled', 'Uninstalling', 'Uninstall this extension?'], setting: ['Changed setting', 'Changing setting', 'Change this setting?'], shortcut: ['Set shortcut', 'Setting shortcut', 'Set this shortcut?'], rename: ['Renamed', 'Renaming', 'Rename it everywhere?'], format: ['Formatted', 'Formatting', 'Format this file?'], extension: ['Built extension', 'Building extension', 'Build and install this extension?'] };
 	/** What a change of the IDE does, as a person would read it. */
-	const changeText = ({ action, id, args, key, value, scope, when, path, symbol, title, contributes, code }) => ({ command: [id, ...args ?? []].map(part => typeof part === 'string' ? part : JSON.stringify(part)).join('\n'), install: `${id}\nExtensions run with full access to your computer. Allow ones you know.`, uninstall: id, setting: `${key}: ${value === null || value === undefined ? 'back to the default' : JSON.stringify(value)}${scope === 'project' ? '\nIn this project only' : ''}`, shortcut: `${key}  runs  ${id}${when ? `\nwhen ${when}` : ''}`, rename: `${symbol} to ${value}\nfrom ${path}`, format: path, extension: `${title ?? id}\n\n${JSON.stringify(contributes ?? {}, null, 2)}\n\n${code ?? ''}` })[action];
+	const changeText = ({ action, id, args, key, value, scope, when, path, symbol, name, contributes, code }) => ({ command: [id, ...args ?? []].map(part => typeof part === 'string' ? part : JSON.stringify(part)).join('\n'), install: `${id}\nExtensions run with full access to your computer. Allow ones you know.`, uninstall: id, setting: `${key}: ${value === null || value === undefined ? 'back to the default' : JSON.stringify(value)}${scope === 'project' ? '\nIn this project only' : ''}`, shortcut: `${key}  runs  ${id}${when ? `\nwhen ${when}` : ''}`, rename: `${symbol} to ${value}\nfrom ${path}`, format: path, extension: `${name ?? id}\n\n${JSON.stringify(contributes ?? {}, null, 2)}\n\n${code ?? ''}` })[action];
+	/**
+	 * The title the agent wrote for a step (the SDK asks for one with every tool call), or nothing when it left it out or
+	 * repeated the one before, as the web builder does it. It never stands in for what a permission question shows.
+	 */
+	let lastTitle;
+	function titled(input) {
+		const words = typeof input.title === 'string' ? input.title.replace(/\s+/g, ' ').trim() : '';
+		const title = words.length > 70 ? `${words.slice(0, 69).replace(/\s+\S*$/, '')}…` : words;
+		if (!title || title === lastTitle) return undefined;
+		return lastTitle = title;
+	}
 	/** { kind, done, doing, detail, glyph } for a tool call. */
 	function look({ name, input }) {
 		const id = name.toLowerCase();
@@ -31,7 +42,7 @@
 		if (id === 'ask_user_question') return { kind: 'hidden', doing: 'Asking you' };
 		if (id === 'mcp__ide__preview') { const [done, doing] = PREVIEW[input.action] ?? ['Used the preview', 'Using the preview']; return { kind: 'step', done, doing, glyph: 'phone', detail: [input.target, input.text].filter(Boolean).join(' ') }; }
 		if (id === 'mcp__ide__look') { const [done, doing] = LOOKED[input.action] ?? ['Asked the IDE', 'Asking the IDE']; return { kind: 'explore', done, doing, glyph: input.action === 'store' || input.action === 'extensions' ? 'box' : 'search', detail: String(input.symbol ?? base(input.path) ?? '') || String(input.query ?? '') }; }
-		if (id === 'mcp__ide__change') { const [done, doing, question] = CHANGED[input.action] ?? ['Changed the IDE', 'Changing the IDE']; return { kind: 'step', done, doing, question, glyph: ['install', 'uninstall', 'extension'].includes(input.action) ? 'box' : 'gear', detail: String(input.action === 'setting' ? input.key : input.action === 'rename' ? `${input.symbol} to ${input.value}` : input.action === 'shortcut' ? `${input.key} for ${input.id}` : input.title ?? input.id ?? base(input.path) ?? '') }; }
+		if (id === 'mcp__ide__change') { const [done, doing, question] = CHANGED[input.action] ?? ['Changed the IDE', 'Changing the IDE']; return { kind: 'step', done, doing, question, glyph: ['install', 'uninstall', 'extension'].includes(input.action) ? 'box' : 'gear', detail: String(input.action === 'setting' ? input.key : input.action === 'rename' ? `${input.symbol} to ${input.value}` : input.action === 'shortcut' ? `${input.key} for ${input.id}` : input.name ?? input.id ?? base(input.path) ?? '') }; }
 		const words = name.replace(/^mcp__(pipilot_account|pipilot|ide)__/, '').replace(/^mcp__/, '').replaceAll('_', ' ').trim();
 		const label = words.charAt(0).toUpperCase() + words.slice(1);
 		return { kind: 'step', done: label, doing: label, glyph: name.startsWith('mcp__pipilot') ? 'cloud' : 'spark', detail: String(input.description ?? input.query ?? input.name ?? input.skill ?? '') };
@@ -117,11 +128,12 @@
 	function step(message, shape) {
 		const lines = shape.kind === 'edit' ? changesOf(message) : [];
 		const [added, removed] = ['+', '-'].map(sign => lines.filter(([kind]) => kind === sign).length);
-		const about = shape.kind === 'run' && message.input.description;
+		const about = titled(message.input) ?? (shape.kind === 'run' && message.input.description);
 		const verb = el('b', {}, about || shape.doing);
 		const open = event => { event.preventDefault(); act.openFile(shape.file); };
 		const failed = el('span', { class: 'failed' });
-		const parts = [el('span', { class: 'glyph' }, icon(shape.glyph)), verb, !about && el(shape.kind === 'run' ? 'code' : 'span', { class: 'detail', title: shape.detail }, shape.detail), added > 0 && el('span', { class: 'plus' }, `+${added}`), removed > 0 && el('span', { class: 'minus' }, `−${removed}`), failed];
+		const parts = [el('span', { class: 'glyph' }, icon(shape.glyph)), verb, (!about || shape.file) && el(shape.kind === 'run' ? 'code' : 'span', { class: 'detail', title: shape.file ?? shape.detail }, shape.detail), added > 0 && el('span', { class: 'plus' }, `+${added}`), removed > 0 && el('span', { class: 'minus' }, `−${removed}`), failed];
+		doing(about || [shape.doing, shape.detail].filter(Boolean).join(' ').slice(0, 80));
 		const row = shape.kind === 'explore' && shape.file
 			? el('button', { class: 'step flat live', title: `Open ${shape.file}`, onclick: open }, ...parts)
 			: el('details', { class: 'step live' }, el('summary', {}, ...parts, icon('right', 14)), lines.length > 0 && diff(lines, languageOf(shape.file), 200),
@@ -186,7 +198,6 @@
 		tool(message) {
 			finishReply();
 			const shape = look(message);
-			doing([shape.doing, shape.detail].filter(Boolean).join(' ').slice(0, 80));
 			if (shape.kind === 'todo') { showTodos(message.input.todos); return; }
 			if (shape.kind === 'hidden') { calls.set(message.id, { message, shape, finish(result) { const [, question, answer] = /^User answered "([\s\S]*)" → ([\s\S]*)$/.exec(result.text ?? '') ?? []; if (answer) place(el('div', { class: 'answered' }, el('span', {}, question), el('b', {}, answer))); } }); return; }
 			calls.set(message.id, { ...step(message, shape), message, shape });
@@ -206,7 +217,7 @@
 			const answer = value => post({ type: 'answer', id: message.id, value });
 			asks.append(el('div', { class: 'ask', 'data-id': message.id, role: 'group', 'aria-label': 'PiPilot needs your OK' },
 				el('div', { class: 'head' }, el('span', { class: 'glyph' }, icon('shield')), el('strong', {}, question)),
-				lines.length ? diff(lines, languageOf(shape.file), 120) : el('pre', { class: 'output' }, ...shape.kind === 'run' ? paint(message.input.command ?? '', 'sh') : message.input.code ? paint(changeText(message.input), 'js') : [changeText(message.input) ?? JSON.stringify(message.input, null, 2).slice(0, 3000)]),
+				lines.length ? diff(lines, languageOf(shape.file), 120) : el('pre', { class: 'output' }, ...shape.kind === 'run' ? paint(message.input.command ?? '', 'sh') : message.input.code ? paint(changeText(message.input), 'js') : [changeText(message.input) ?? JSON.stringify({ ...message.input, title: undefined }, null, 2).slice(0, 3000)]),
 				el('div', { class: 'row' }, el('button', { class: 'primary', onclick: () => answer('allow') }, 'Allow', el('kbd', {}, '↵')), !message.once && el('button', { onclick: () => answer('always') }, shape.kind === 'run' ? 'Always allow commands' : shape.kind === 'edit' ? 'Always allow edits' : 'Always allow this'), el('button', { onclick: () => answer('deny') }, 'Skip'))));
 			doing('Waiting for you');
 		},

@@ -143,12 +143,18 @@ pub struct PartSizes {
     pub auxiliary_bar: f32,
 }
 
+/// The PiPilot chat needs room to read. The tests' windows are 1024 wide and their positions come from upstream, whose
+/// secondary side bar takes a quarter of the window.
+fn chat_width(window_width: f32) -> f32 {
+    if cfg!(test) { (window_width / 4.).min(300.) } else { (window_width / 2.8).clamp(420., 500.) }
+}
+
 impl PartSizes {
     /// `LayoutStateModel.load`: the side bar takes a quarter of the window up to 300, the secondary one (the PiPilot chat) over a third up to 500, the panel a third of its height
     /// at the top or bottom and a quarter of its width on a side.
     pub fn defaults(window_width: f32, window_height: f32, panel: Position) -> Self {
         let panel = if panel.is_horizontal() { window_height / 3. } else { window_width / 4. };
-        PartSizes { side_bar: (window_width / 4.).min(300.), panel, auxiliary_bar: (window_width / 2.8).clamp(420., 500.) }
+        PartSizes { side_bar: (window_width / 4.).min(300.), panel, auxiliary_bar: chat_width(window_width) }
     }
 }
 

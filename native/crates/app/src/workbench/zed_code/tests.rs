@@ -128,9 +128,9 @@ fn the_language_servers_of_a_language_come_from_the_running_zed_extensions(cx: &
     workbench.read_with(cx, |workbench, _| assert!(workbench.zed_code.statuses.lock().unwrap().is_empty(), "an uninstalled extension's statuses are gone"));
 }
 
-/// extensions/builtin/blood with its committed `extension.wasm`.
+/// port/fixtures/extensions/blood with its committed `extension.wasm`.
 fn blood_extension() -> exthost::scan::ScannedExtension {
-    exthost::scan::scan_extension(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../extensions/builtin/blood"), true).unwrap()
+    exthost::scan::scan_extension(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../port/fixtures/extensions/blood"), true).unwrap()
 }
 
 #[gpui::test]

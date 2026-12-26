@@ -268,7 +268,7 @@ fn manage_stores_enables_the_checked_stores_and_the_views_follow(cx: &mut gpui::
         let rows: Vec<_> = input.order.iter().map(|row| (input.rows[*row].item.label.clone(), input.rows[*row].item.buttons.len())).collect();
         (input.title.clone(), input.custom_label.clone(), input.selected_handles(), rows)
     });
-    assert_eq!(shown, (Some("Manage Stores".into()), Some("Add Store...".into()), vec![0, 1], vec![("Open VSX".to_owned(), 1), ("Mirror".to_owned(), 3), ("Zed Community".to_owned(), 1)]));
+    assert_eq!(shown, (Some("Manage Stores".into()), Some("Add Store...".into()), vec![0, 1], vec![("Open VSX".to_owned(), 1), ("Mirror".to_owned(), 2)]));
     workbench.update_in(cx, |workbench, window, cx| {
         drop(workbench.with_current_quick_input(window, cx, |input| {
             input.set_selected_items(&[0]);
@@ -386,7 +386,7 @@ fn add_store_probes_names_and_confirms(cx: &mut gpui::TestAppContext) {
     let (message, detail, proposed) = add_store(&workbench, cx, &url, "Local");
     assert_eq!((message.as_str(), detail, proposed.as_deref()), ("Extensions from 'Local' run with your user rights. Only add stores you trust.", None, Some("127.0.0.1")));
     assert_eq!(stores_setting(&workbench, cx), json!([{ "id": "open-vsx", "enabled": false }, { "id": "127-0-0-1", "name": "Local", "type": "vscode", "url": url }]));
-    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.stores.enabled().map(|store| store.name.clone()).collect::<Vec<_>>()), ["Zed Community", "Local"]);
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.stores.enabled().map(|store| store.name.clone()).collect::<Vec<_>>()), ["Local"]);
 }
 
 /// A store whose extensions carry no signature joins with `verify: "none"` only after a confirmation that names the
@@ -476,7 +476,7 @@ fn manage_stores_writes_only_a_change_of_the_listed_stores(cx: &mut gpui::TestAp
     assert_eq!(std::fs::read_to_string(&settings_file).unwrap(), before);
     accept_manage_stores(&workbench, cx, &[1]);
     let written = stores_setting(&workbench, cx);
-    assert_eq!((written[0]["enabled"].clone(), written[1].get("enabled").cloned(), written[3].clone()), (json!(false), None, json!({ "id": "broken", "type": "other", "url": "https://broken.example" })));
+    assert_eq!((written[0]["enabled"].clone(), written[1].get("enabled").cloned(), written[2].clone()), (json!(false), None, json!({ "id": "broken", "type": "other", "url": "https://broken.example" })));
 }
 
 /// A view rebuilt while its query is out drops the answer to the earlier query: a store search lists its rows once,
@@ -723,7 +723,7 @@ fn a_local_theme_keeps_store_priority_and_updates_from_its_details(cx: &mut gpui
     ]);
     let (fixture, workbench, cx) = workbench_on_stores("theme-priority", stores, cx);
     let user = UserExtensions::new(fixture.dir.join("extensions"), &crate::VERSION);
-    let theme = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../extensions/rscode-theme");
+    let theme = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../port/fixtures/extensions/rscode-theme");
     assert_eq!(user.install_folder(&theme).unwrap().description["version"], "1.0.0");
     workbench.update(cx, |workbench, cx| {
         workbench.settings.lock().unwrap().update_value("extensions.autoUpdate", Some(&json!(false)), config::service::Target::User, None, &[]).unwrap();

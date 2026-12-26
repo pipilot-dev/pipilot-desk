@@ -28,10 +28,19 @@ const TEST_BUILTINS: [&str; 4] = ["vscode-api-tests", "vscode-colorize-tests", "
 
 /// Scans every direct child folder of `dir` that holds a package.json, except `REMOVED_BUILTINS` and `TEST_BUILTINS`.
 pub fn scan_builtin_extensions(dir: &Path) -> anyhow::Result<Vec<ScannedExtension>> {
+    scan_folders(dir, &REMOVED_BUILTINS)
+}
+
+/// Every built-in extension of upstream, also the ones PiPilot does not ship: the reference results cover them all.
+pub fn scan_upstream_builtins(dir: &Path) -> anyhow::Result<Vec<ScannedExtension>> {
+    scan_folders(dir, &REMOVED_BUILTINS[..5])
+}
+
+fn scan_folders(dir: &Path, removed: &[&str]) -> anyhow::Result<Vec<ScannedExtension>> {
     let mut folders: Vec<PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| path.join("package.json").is_file())
-        .filter(|path| !path.file_name().is_some_and(|name| REMOVED_BUILTINS.iter().chain(&TEST_BUILTINS).any(|skipped| name == *skipped)))
+        .filter(|path| !path.file_name().is_some_and(|name| removed.iter().chain(&TEST_BUILTINS).any(|skipped| name == *skipped)))
         .collect();
     folders.sort();
     folders.iter().map(|folder| scan_extension(folder, true)).collect()

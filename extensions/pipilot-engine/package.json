@@ -3,5 +3,6 @@
 	"author": { "name": "pipilot-dev", "url": "https://github.com/pipilot-dev" },
 	"private": true,
 	"type": "module",
-	"dependencies": { "@pipilot/cli": "0.9.2" }
+	"dependencies": { "@pipilot/cli": "0.9.2" },
+	"overrides": { "anyclaude-sdk": "0.17.2" }
 }
