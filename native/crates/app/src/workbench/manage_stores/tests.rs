@@ -289,11 +289,11 @@ fn manage_stores_keeps_an_untouched_setting_empty(cx: &mut gpui::TestAppContext)
     let settings_file = fixture.dir.join("data/User/settings.json");
     let before = std::fs::read_to_string(&settings_file).unwrap();
     assert!(workbench.read_with(cx, |workbench, _| workbench.extensions_viewlet.panes.is_empty()), "no view asks the product's Open VSX");
-    accept_manage_stores(&workbench, cx, &[0, 1]);
+    accept_manage_stores(&workbench, cx, &[0]);
     assert_eq!(std::fs::read_to_string(&settings_file).unwrap(), before);
-    accept_manage_stores(&workbench, cx, &[1]);
+    accept_manage_stores(&workbench, cx, &[]);
     assert_eq!(stores_setting(&workbench, cx), json!([{ "id": "open-vsx", "enabled": false }]));
-    accept_manage_stores(&workbench, cx, &[0, 1]);
+    accept_manage_stores(&workbench, cx, &[0]);
     assert_eq!(stores_setting(&workbench, cx), serde_json::Value::Null);
     assert!(!std::fs::read_to_string(&settings_file).unwrap().contains(SETTING));
 }

@@ -125,7 +125,8 @@ impl Workbench {
                 let moved = order.iter().copied().ne(&ids);
                 let mut changed = moved;
                 // When an explicit order already exists, enabling a product must keep its place.
-                let ordered = moved || product.iter().all(|store| entries.iter().any(|entry| entry["id"] == store["id"]));
+                // A store on its own has no order to keep.
+                let ordered = moved || ids.len() > 1 && product.iter().all(|store| entries.iter().any(|entry| entry["id"] == store["id"]));
                 for (handle, store_id) in ids.iter().enumerate() {
                     let Some(store) = self.stores.get(store_id) else { continue };
                     let on = selected.contains(&(handle as i64));

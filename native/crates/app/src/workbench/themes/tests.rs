@@ -34,11 +34,15 @@ fn the_picker_previews_the_focused_theme_writes_the_accepted_one_and_escape_rest
             extensions.push(scan_extension(&path, true).unwrap());
         }
     }
-    let theme = load_theme(&extensions, "Dark 2026").unwrap();
+    // It holds the product's default themes, in its `configurationDefaults`.
+    let product_theme = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../extensions/builtin/pipilot-theme");
+    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(product_theme.join("package.json")).unwrap()).unwrap();
+    extensions.push(scan_extension(&product_theme, true).unwrap());
+    let theme = load_theme(&extensions, "PiPilot Dark").unwrap();
     let dir = std::env::temp_dir().join(format!("code-gpui-themes-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("User")).unwrap();
-    let settings = Arc::new(Mutex::new(Settings::load(Registry::with_extensions(&[]), dir.join("User"), None)));
+    let settings = Arc::new(Mutex::new(Settings::load(Registry::with_extensions(&[("pipilot.pipilot-theme", &manifest)]), dir.join("User"), None)));
     let (sender, messages) = std::sync::mpsc::channel();
     let (workbench, cx) = cx.add_window_view(|_, cx| {
         let mut workbench = Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), settings.clone(), HostSync::new(sender), cx);
@@ -55,15 +59,17 @@ fn the_picker_previews_the_focused_theme_writes_the_accepted_one_and_escape_rest
     assert_eq!(
         workbench.read_with(cx, rows),
         [
-            "--light themes--Light 2026 (Default Light)",
+            "--light themes--PiPilot Light (Default Light)",
             "Light (Visual Studio) (Visual Studio Light)",
+            "Light 2026",
             "Light Modern",
             "Light+",
             "Quiet Light",
             "Solarized Light",
-            "--dark themes--Dark 2026 (Default Dark)",
+            "--dark themes--PiPilot Dark (Default Dark)",
             "Abyss",
             "Dark (Visual Studio) (Visual Studio Dark)",
+            "Dark 2026",
             "Dark Modern",
             "Dark+",
             "Kimbie Dark",
@@ -81,12 +87,12 @@ fn the_picker_previews_the_focused_theme_writes_the_accepted_one_and_escape_rest
         (input.placeholder.clone(), input.active_handles())
     });
     assert_eq!(placeholder.as_deref(), Some("Select Color Theme (detect system color mode disabled)"));
-    assert_eq!(active, [6], "the current theme is focused");
+    assert_eq!(active, [7], "the current theme is focused");
 
     cx.simulate_keystrokes("down");
     cx.executor().advance_clock(Duration::from_millis(199));
     cx.run_until_parked();
-    assert_eq!(theme_id(cx), "Dark 2026", "the preview waits 200ms");
+    assert_eq!(theme_id(cx), "PiPilot Dark", "the preview waits 200ms");
     cx.executor().advance_clock(Duration::from_millis(1));
     cx.run_until_parked();
     assert_eq!(theme_id(cx), "Abyss");
@@ -94,7 +100,7 @@ fn the_picker_previews_the_focused_theme_writes_the_accepted_one_and_escape_rest
     assert_eq!(user_settings(), None, "a preview writes nothing");
 
     cx.simulate_keystrokes("escape");
-    assert_eq!(theme_id(cx), "Dark 2026");
+    assert_eq!(theme_id(cx), "PiPilot Dark");
     assert_eq!(sent(), [("$onColorThemeChange", vec![json!("dark")]), ("$acceptSyntaxHighlightingThemeChanged", vec![])]);
     assert_eq!(user_settings(), None, "restoring the current theme writes nothing");
 
@@ -118,11 +124,11 @@ fn the_picker_previews_the_focused_theme_writes_the_accepted_one_and_escape_rest
         }
     }));
     cx.simulate_keystrokes(&crate::keybindings::primary_keys("secondary-k secondary-t"));
-    assert!(workbench.read_with(cx, rows).iter().any(|row| row == "--mørke temaer--Dark 2026 (Standard mørkt)"));
+    assert!(workbench.read_with(cx, rows).iter().any(|row| row == "--mørke temaer--PiPilot Dark (Standard mørkt)"));
     workbench.read_with(cx, |workbench, _| assert_eq!(workbench.quick_inputs.current().unwrap().placeholder.as_deref(), Some("Velg fargetema")));
-    cx.simulate_input("dark 2026");
+    cx.simulate_input("pipilot dark");
     cx.simulate_keystrokes("enter");
-    assert_eq!(theme_id(cx), "Dark 2026");
+    assert_eq!(theme_id(cx), "PiPilot Dark");
     assert_eq!(serde_json::from_str::<Value>(&user_settings().unwrap()).unwrap(), json!({}));
 }
 
