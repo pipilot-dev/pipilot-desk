@@ -56,7 +56,10 @@ url = "2"
 block2 = "0.6"
 core-foundation = "0.10"
 objc2 = { version = "0.6", features = ["exception"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAccessibility", "NSAlert", "NSApplication", "NSBitmapImageRep", "NSButton", "NSCell", "NSControl", "NSDocumentController", "NSEvent", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSPopUpButton", "NSResponder", "NSSavePanel", "NSScreen", "NSSound", "NSTextField", "NSView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAccessibility", "NSAlert", "NSApplication", "NSBitmapImageRep", "NSButton", "NSCell", "NSControl", "NSDocumentController", "NSEvent", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSPopUpButton", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSSound", "NSTextField", "NSView", "NSWindow", "NSWorkspace", "block2", "libc", "objc2-core-foundation"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFCGTypes"] }
+# Mouse and keyboard events for computer use.
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGDirectDisplay", "CGError", "CGEvent", "CGEventTypes", "CGRemoteOperation"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSData", "NSDate", "NSDateFormatter", "NSDictionary", "NSDistributedNotificationCenter", "NSError", "NSFormatter", "NSGeometry", "NSKeyValueCoding", "NSKeyValueObserving", "NSLocale", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "NSTimeZone", "NSURL", "NSURLRequest", "NSURLResponse", "NSURLSession", "NSUserDefaults", "NSValue", "block2", "objc2-core-foundation"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKContentRuleList", "WKContentRuleListStore", "WKContentWorld", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKPreferences", "WKScriptMessage", "WKScriptMessageHandler", "WKSnapshotConfiguration", "WKUIDelegate", "WKURLSchemeHandler", "WKURLSchemeTask", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration", "WKWindowFeatures", "block2", "objc2-app-kit", "objc2-core-foundation"] }
 security-framework = "3"
@@ -86,6 +89,7 @@ windows-sys = { version = "0.61", features = [
     "Wdk_System_Threading",
     "Win32_Foundation",
     "Win32_Globalization",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Media_Multimedia",
     "Win32_NetworkManagement_IpHelper",
@@ -122,7 +126,7 @@ rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem
 webkit2gtk = { version = "3.1", features = ["v2_40"] }
 x11 = { version = "2", features = ["xlib"] }
 # The x11rb and xkbcommon gpui_platform_linux's X11 backend uses.
-x11rb = { version = "0.13", features = ["allow-unsafe-code", "xkb", "xtest"] }
+x11rb = { version = "0.13", features = ["allow-unsafe-code", "randr", "xkb", "xtest"] }
 xkbcommon = { version = "0.9", features = ["x11"] }
 
 [build-dependencies]

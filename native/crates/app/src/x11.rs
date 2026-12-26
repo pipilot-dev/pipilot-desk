@@ -28,3 +28,10 @@ pub fn set_wm_state(xid: u32, state: &str, enabled: bool) -> anyhow::Result<()> 
     connection.flush()?;
     Ok(())
 }
+
+/// Puts a window that the window manager does not manage over the others.
+pub fn raise(xid: u32) -> anyhow::Result<()> {
+    let (connection, _) = x11rb::connect(None).context("connecting to the X server")?;
+    connection.configure_window(xid, &x11rb::protocol::xproto::ConfigureWindowAux::new().stack_mode(x11rb::protocol::xproto::StackMode::ABOVE))?.check()?;
+    Ok(())
+}

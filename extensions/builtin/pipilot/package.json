@@ -40,7 +40,8 @@
 			{ "command": "pipilot.edit", "title": "Edit with PiPilot", "category": "PiPilot" },
 			{ "command": "pipilot.addSelection", "title": "Add Selection to Chat", "category": "PiPilot" },
 			{ "command": "pipilot.signIn", "title": "Sign In", "category": "PiPilot" },
-			{ "command": "pipilot.signOut", "title": "Sign Out", "category": "PiPilot" }
+			{ "command": "pipilot.signOut", "title": "Sign Out", "category": "PiPilot" },
+			{ "command": "pipilot.stop", "title": "Stop the Agent", "category": "PiPilot" }
 		],
 		"menus": {
 			"view/title": [
@@ -83,7 +84,8 @@
 		"configuration": {
 			"title": "PiPilot",
 			"properties": {
-				"pipilot.autoApprove": { "type": "boolean", "default": false, "scope": "application", "description": "Let the agent edit files and run commands without asking first." }
+				"pipilot.autoApprove": { "type": "boolean", "default": false, "scope": "application", "description": "Let the agent edit files and run commands without asking first." },
+				"pipilot.computerUse": { "type": "boolean", "default": false, "scope": "application", "description": "Let PiPilot see your screen and use the mouse and keyboard in other apps. It asks before it uses each app, and a Stop button stays on the screen while it works." }
 			}
 		}
 	}

@@ -25,6 +25,7 @@ mod corner_lab;
 mod retained_check;
 mod command_palette;
 mod commands;
+mod computer;
 mod custom_tree;
 mod decorations;
 mod contextkey;

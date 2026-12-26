@@ -16,10 +16,16 @@
 	const fileOf = input => input.file_path ?? input.path;
 	const LOOK = { read_file: ['Read', 'Reading', 'file'], list_files: ['Listed', 'Listing', 'folder'], glob: ['Found files', 'Finding files', 'search'], grep: ['Searched', 'Searching', 'search'], web_search: ['Searched the web', 'Searching the web', 'globe'], web_fetch: ['Read page', 'Reading page', 'globe'], tool_search: ['Looked up tools', 'Looking up tools', 'search'] };
 	const EDITS = { write_file: 'Wrote', edit_file: 'Edited', multi_edit: 'Edited', delete_file: 'Deleted' };
+	const COMPUTER = { picture: ['Looked at your screen', 'Looking at your screen'], open: ['Opened an app', 'Opening an app'], click: ['Clicked', 'Clicking'], type: ['Typed', 'Typing'], key: ['Pressed keys', 'Pressing keys'], scroll: ['Scrolled', 'Scrolling'], drag: ['Dragged', 'Dragging'], move: ['Moved the pointer', 'Moving the pointer'], wait: ['Waited', 'Waiting'], apps: ['Listed your open apps', 'Listing your open apps'] };
 	const PREVIEW = { open: ['Opened the preview', 'Opening the preview'], screen: ['Looked at the screen', 'Looking at the screen'], tap: ['Tapped', 'Tapping'], type: ['Typed', 'Typing'], scroll: ['Scrolled', 'Scrolling'], back: ['Went back', 'Going back'], reload: ['Reloaded the page', 'Reloading the page'], console: ['Read the console', 'Reading the console'], picture: ['Took a picture of the page', 'Taking a picture of the page'] };
 	const LOOKED = { problems: ['Checked problems', 'Checking problems'], definition: ['Found definition', 'Finding definition'], references: ['Found uses', 'Finding uses'], hover: ['Read about', 'Reading about'], symbols: ['Read outline', 'Reading outline'], extensions: ['Checked extensions', 'Checking extensions'], store: ['Searched extensions', 'Searching extensions'], commands: ['Looked up commands', 'Looking up commands'], settings: ['Read settings', 'Reading settings'], themes: ['Read themes', 'Reading themes'] };
 	const CHANGED = { command: ['Ran command', 'Running command', 'Run this IDE command?'], install: ['Installed', 'Installing', 'Install this extension?'], uninstall: ['Uninstalled', 'Uninstalling', 'Uninstall this extension?'], setting: ['Changed setting', 'Changing setting', 'Change this setting?'], shortcut: ['Set shortcut', 'Setting shortcut', 'Set this shortcut?'], rename: ['Renamed', 'Renaming', 'Rename it everywhere?'], format: ['Formatted', 'Formatting', 'Format this file?'], extension: ['Built extension', 'Building extension', 'Build and install this extension?'] };
 	/** What a change of the IDE does, as a person would read it. */
+	// Apps in which typing is as good as running any command.
+	const POWERFUL = /term|console|konsole|powershell|command prompt|shell|iterm|kitty|ghostty|warp|finder|explorer|files|nautilus|dolphin|settings|preferences|registry|activity monitor|task manager/i;
+	const computerText = ({ app }) => app
+		? `PiPilot will use the mouse and keyboard in ${app}, as you.${POWERFUL.test(app) ? `\n${app} can change your computer and files. Watch what it does.` : ''}\nYour answer counts for this chat. Press Stop at the top of the screen to end it.`
+		: 'PiPilot will take pictures of your whole screen, with everything that is open on it, and send them to the AI model. Close what is private first.\nYour answer counts for this chat.';
 	const siteText = site => `PiPilot will read ${site} in the browser tab and can press and type there. If you are signed in to it, it acts as you.\nYour answer counts until you close the IDE.`;
 	const changeText = ({ action, id, args, key, value, scope, when, path, symbol, name, contributes, code }) => ({ command: [id, ...args ?? []].map(part => typeof part === 'string' ? part : JSON.stringify(part)).join('\n'), install: `${id}\nExtensions run with full access to your computer. Allow ones you know.`, uninstall: id, setting: `${key}: ${value === null || value === undefined ? 'back to the default' : JSON.stringify(value)}${scope === 'project' ? '\nIn this project only' : ''}`, shortcut: `${key}  runs  ${id}${when ? `\nwhen ${when}` : ''}`, rename: `${symbol} to ${value}\nfrom ${path}`, format: path, extension: `${name ?? id}\n\n${JSON.stringify(contributes ?? {}, null, 2)}\n\n${code ?? ''}` })[action];
 	/**
@@ -42,6 +48,7 @@
 		if (id === 'todo_write') return { kind: 'todo', doing: 'Planning' };
 		if (id === 'ask_user_question') return { kind: 'hidden', doing: 'Asking you' };
 		if (id === 'mcp__ide__preview') { const [done, doing] = PREVIEW[input.action] ?? ['Used the preview', 'Using the preview']; return { kind: 'step', done, doing, glyph: input.site || input.url || input.target === 'web' ? 'globe' : 'phone', detail: [input.url ?? input.target, input.text].filter(Boolean).join(' '), question: input.site && `Let PiPilot use ${input.site}?` }; }
+		if (id === 'mcp__ide__computer') { const [done, doing] = COMPUTER[input.action] ?? ['Used the computer', 'Using the computer']; return { kind: 'step', done, doing, glyph: 'computer', detail: String(input.app ?? input.text ?? input.keys ?? ''), question: input.screen === true ? 'Let PiPilot see your screen?' : input.app && `Let PiPilot use ${input.app}?` }; }
 		if (id === 'mcp__ide__look') { const [done, doing] = LOOKED[input.action] ?? ['Asked the IDE', 'Asking the IDE']; return { kind: 'explore', done, doing, glyph: input.action === 'store' || input.action === 'extensions' ? 'box' : 'search', detail: String(input.symbol ?? base(input.path) ?? '') || String(input.query ?? '') }; }
 		if (id === 'mcp__ide__change') { const [done, doing, question] = CHANGED[input.action] ?? ['Changed the IDE', 'Changing the IDE']; return { kind: 'step', done, doing, question, glyph: ['install', 'uninstall', 'extension'].includes(input.action) ? 'box' : 'gear', detail: String(input.action === 'setting' ? input.key : input.action === 'rename' ? `${input.symbol} to ${input.value}` : input.action === 'shortcut' ? `${input.key} for ${input.id}` : input.name ?? input.id ?? base(input.path) ?? '') }; }
 		const words = name.replace(/^mcp__(pipilot_account|pipilot|ide)__/, '').replace(/^mcp__/, '').replaceAll('_', ' ').trim();
@@ -218,7 +225,7 @@
 			const answer = value => post({ type: 'answer', id: message.id, value });
 			asks.append(el('div', { class: 'ask', 'data-id': message.id, role: 'group', 'aria-label': 'PiPilot needs your OK' },
 				el('div', { class: 'head' }, el('span', { class: 'glyph' }, icon('shield')), el('strong', {}, question)),
-				lines.length ? diff(lines, languageOf(shape.file), 120) : el('pre', { class: 'output' }, ...shape.kind === 'run' ? paint(message.input.command ?? '', 'sh') : message.input.code ? paint(changeText(message.input), 'js') : [message.input.site ? siteText(message.input.site) : changeText(message.input) ?? JSON.stringify({ ...message.input, title: undefined }, null, 2).slice(0, 3000)]),
+				lines.length ? diff(lines, languageOf(shape.file), 120) : el('pre', { class: 'output' }, ...shape.kind === 'run' ? paint(message.input.command ?? '', 'sh') : message.input.code ? paint(changeText(message.input), 'js') : [message.tool === 'mcp__ide__computer' ? computerText(message.input) : message.input.site ? siteText(message.input.site) : changeText(message.input) ?? JSON.stringify({ ...message.input, title: undefined }, null, 2).slice(0, 3000)]),
 				el('div', { class: 'row' }, el('button', { class: 'primary', onclick: () => answer('allow') }, 'Allow', el('kbd', {}, '↵')), !message.once && el('button', { onclick: () => answer('always') }, shape.kind === 'run' ? 'Always allow commands' : shape.kind === 'edit' ? 'Always allow edits' : 'Always allow this'), el('button', { onclick: () => answer('deny') }, 'Skip'))));
 			doing('Waiting for you');
 		},
@@ -322,7 +329,7 @@
 	const modeMenu = () => Object.entries(MODE).map(([id, [label, hint, glyph]]) => row(glyph, label, hint, () => { setMode(id); box.focus(); }, state.mode === id));
 	const tierMenu = () => state.tiers.map(id => row(TIER[id]?.[2] ?? 'spark', TIER[id]?.[0] ?? id, TIER[id]?.[1], () => { state.tier = id; post({ type: 'tier', value: id }); pills(); box.focus(); }, state.tier === id));
 	const autoMenu = () => [row('shield', 'Ask first', 'You approve each edit and command', () => post({ type: 'autoApprove', value: false }), !state.auto), row('bolt', 'Run freely', 'PiPilot works without stopping to ask', () => post({ type: 'autoApprove', value: true }), state.auto)];
-	const addMenu = () => [row('image', 'Image', 'Or paste one', () => post({ type: 'pickImages' })), row('at', 'File or folder', 'Or type @', () => { insert('@'); }), row('code', 'Selected code', '', () => post({ type: 'addSelection' })), row('phone', 'Open a preview', '', () => command('pipilot.preview'))];
+	const addMenu = () => [row('image', 'Image', 'Or paste one', () => post({ type: 'pickImages' })), row('at', 'File or folder', 'Or type @', () => { insert('@'); }), row('code', 'Selected code', '', () => post({ type: 'addSelection' })), row('phone', 'Open a preview', '', () => command('pipilot.preview')), row('computer', 'Computer use', state.computer ? 'On: click to turn off' : 'Off: let PiPilot use other apps', () => post({ type: 'computerUse', value: !state.computer }), state.computer)];
 	const slashMenu = query => [
 		row('plus', '/new', 'Start a new chat', () => { setText(''); command('pipilot.newChat'); }),
 		row('map', '/plan', 'Plan before building', () => { setText(''); setMode('plan'); }),
@@ -471,6 +478,7 @@
 		skills(message) { state.skills = message.skills; },
 		sessions(message) { state.sessions = message.sessions; if (!drawer.hidden) showHistory(); if (!thread.querySelector('.turn')) home(); },
 		showHistory,
+		computerUse(message) { state.computer = message.value; },
 		autoApprove(message) { state.auto = message.value; pills(); },
 		files(message) {
 			const match = typing();

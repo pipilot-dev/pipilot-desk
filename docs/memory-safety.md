@@ -40,6 +40,8 @@ Every file of `native/crates` that has `unsafe` code, with what it calls and the
 | `app/src/app_icon.rs` | AppKit: the Dock icon | Main thread. |
 | `app/src/cli.rs` | Win32 console: attach, handles, screen buffer | NUL-terminated strings and local structs that live for the call. |
 | `app/src/clipboard.rs` | AppKit pasteboard name constants | The constants are set before `main`. |
+| `app/src/computer/macos.rs` | Quartz events and displays, the accessibility element at a point, the two permission checks | Accessibility objects follow the create and copy rules and are released once. Lists and text go in as a live slice with its length. |
+| `app/src/computer/windows.rs` | GDI screen pictures, `SendInput`, window and process queries, a program's version block | Each handle is closed once. Each buffer has the size passed with it. The callbacks run during their call only, on a vector that nothing else uses then. |
 | `app/src/diagnostics.rs` | libc `getloadavg`, `getifaddrs`; `GlobalMemoryStatusEx`, `GetAdaptersAddresses` | Fixed-size buffers. The interface list is read before `freeifaddrs`; the adapter list lies in a buffer of the size the first call asked for, read while it lives. |
 | `app/src/dialog.rs` | The `NSView` behind a GPUI window handle | The view lives as long as the window. |
 | `app/src/dialog/linux.rs` | GTK dialog destroy, an X display query | The dialog and the display are the port's own and are not used after. |

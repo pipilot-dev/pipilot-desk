@@ -9,6 +9,7 @@ const Changes = require('./changes.js');
 const ChatHost = require('./chat-host.js');
 const ide = require('./ide.js');
 const preview = require('./preview.js');
+const Computer = require('./computer.js');
 
 exports.activate = context => {
 	const output = vscode.window.createOutputChannel('PiPilot');
@@ -17,6 +18,7 @@ exports.activate = context => {
 	const root = vscode.workspace.workspaceFolders?.find(folder => folder.uri.scheme === 'file')?.uri.fsPath;
 	// Not for a home or root folder: recording those would read the whole disk.
 	const changes = root && root !== os.homedir() && path.dirname(root) !== root ? new Changes(root, context.globalStorageUri.fsPath) : undefined;
+	const computer = new Computer(output);
 	const inlineEdits = new Map();
 	let editId = 0;
 	let busy = false;
@@ -28,6 +30,7 @@ exports.activate = context => {
 	// The preview that the chat's tab covered to ask something: it comes back once that is answered.
 	let covered;
 	const autoApprove = () => vscode.workspace.getConfiguration('pipilot').get('autoApprove') === true;
+	const showComputer = () => post({ type: 'computerUse', value: computer.on });
 
 	function send(message) {
 		// The agent and previews run code from the folder: never before the person trusts it.
@@ -39,10 +42,11 @@ exports.activate = context => {
 			child.stdin.on('error', () => {});
 			child.stderr.on('data', data => output.append(data.toString()));
 			readline.createInterface({ input: child.stdout }).on('line', line => { try { receive(JSON.parse(line)); } catch (error) { output.appendLine(`${error.message}: ${line.slice(0, 200)}`); } });
-			const ended = detail => { if (engine !== child) return; engine = undefined; busy = false; for (const done of inlineEdits.values()) done({ error: 'The agent stopped.' }); inlineEdits.clear(); post({ type: 'error', text: `The agent stopped (${detail}). Send a message to start it again.` }); post({ type: 'busy', busy: false }); };
+			const ended = detail => { if (engine !== child) return; engine = undefined; busy = false; computer.end(); for (const done of inlineEdits.values()) done({ error: 'The agent stopped.' }); inlineEdits.clear(); post({ type: 'error', text: `The agent stopped (${detail}). Send a message to start it again.` }); post({ type: 'busy', busy: false }); };
 			child.on('error', error => ended(error.message));
 			child.on('exit', code => ended(`exit ${code}`));
 			send({ type: 'autoApprove', value: autoApprove() });
+			send({ type: 'computerUse', value: computer.on });
 		}
 		engine.stdin.write(`${JSON.stringify(message)}\n`);
 	}
@@ -109,11 +113,12 @@ exports.activate = context => {
 			return;
 		}
 		if (message.type === 'browser') { send({ type: 'answer', id: message.id, value: await browser.use(root, message.request) }); return; }
+		if (message.type === 'computer') { send({ type: 'answer', id: message.id, value: await computer.act(message.request) }); return; }
 		if (message.type === 'ide') { send({ type: 'answer', id: message.id, value: await ide(context, root, message.kind, message.input) }); return; }
 		if (message.type === 'inlineEdit') { inlineEdits.get(message.id)?.(message); inlineEdits.delete(message.id); return; }
 		if (message.type === 'busy') {
 			busy = message.busy;
-			if (!busy) showChanges();
+			if (!busy) { showChanges(); computer.end(); }
 			// Finished behind another tab: mark this one. A moment later, as the agent may have just switched tabs.
 			if (!busy) setTimeout(() => { if (tab && !busy && !tab.visible) tab.title = '● PiPilot'; }, 600);
 		}
@@ -184,6 +189,7 @@ exports.activate = context => {
 			case 'ready':
 				chat.open(view, { hasFolder: !!root, trusted: vscode.workspace.isTrusted, folder: root && path.basename(root) });
 				post({ type: 'autoApprove', value: autoApprove() });
+				showComputer();
 				if (!chat.state.account) send({ type: 'account' });
 				break;
 			case 'draft': chat.draft = { text: String(message.text), mode: message.mode }; break;
@@ -205,6 +211,7 @@ exports.activate = context => {
 				break;
 			}
 			case 'autoApprove': vscode.workspace.getConfiguration('pipilot').update('autoApprove', message.value === true, vscode.ConfigurationTarget.Global); break;
+			case 'computerUse': vscode.workspace.getConfiguration('pipilot').update('computerUse', message.value === true, vscode.ConfigurationTarget.Global); break;
 			case 'prompt':
 				chat.draft = { text: '', mode: message.mode };
 				// The agent reads files from disk: unsaved edits would be lost or overwritten.
@@ -236,9 +243,11 @@ exports.activate = context => {
 		}),
 		vscode.commands.registerCommand('pipilot.openInSide', () => { tab?.dispose(); vscode.commands.executeCommand('pipilot.chat.focus'); }),
 		vscode.workspace.onDidGrantWorkspaceTrust(() => { post({ type: 'trusted' }); send({ type: 'account' }); }),
-		vscode.workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('pipilot.autoApprove')) { if (engine) send({ type: 'autoApprove', value: autoApprove() }); post({ type: 'autoApprove', value: autoApprove() }); } }),
+		vscode.workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('pipilot.autoApprove')) { if (engine) send({ type: 'autoApprove', value: autoApprove() }); post({ type: 'autoApprove', value: autoApprove() }); } if (event.affectsConfiguration('pipilot.computerUse')) { if (engine) send({ type: 'computerUse', value: computer.on }); if (!computer.on) computer.end(); showComputer(); } }),
 		vscode.workspace.registerTextDocumentContentProvider('pipilot-before', { provideTextDocumentContent: uri => uri.query ? changes.before(uri.path.slice(1)) : '' }),
 		vscode.commands.registerCommand('pipilot.edit', editSelection),
+		// Also what the Stop button of the bar over other apps runs.
+		vscode.commands.registerCommand('pipilot.stop', () => { if (engine) send({ type: 'stop' }); }),
 		vscode.commands.registerCommand('pipilot.newChat', () => { send({ type: 'newChat' }); chat.reset(); showChat(); }),
 		vscode.commands.registerCommand('pipilot.history', async () => { await showChat(); send({ type: 'sessions' }); post({ type: 'showHistory' }); }),
 		vscode.commands.registerCommand('pipilot.signIn', () => send({ type: 'signIn' })),
@@ -266,7 +275,7 @@ exports.activate = context => {
 			await showChat();
 			post({ type: 'quote', text });
 		}),
-		{ dispose: () => { preview.stopAll(); const child = engine; engine = undefined; child?.kill(); } },
+		{ dispose: () => { preview.stopAll(); computer.end(); const child = engine; engine = undefined; child?.kill(); } },
 	);
 	// A project opens with the chat beside the code the first time; after that the layout is the person's.
 	if (!context.workspaceState.get('introduced')) {

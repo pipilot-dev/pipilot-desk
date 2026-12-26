@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 
 // The events that make up the conversation; the rest is state, of which only the latest counts.
 const STORY = new Set(['user', 'text', 'tool', 'toolResult', 'permission', 'question', 'answered', 'error', 'notice', 'end']);
-const STATE = new Set(['account', 'usage', 'skills', 'sessions', 'changes', 'autoApprove', 'signInUrl', 'title']);
+const STATE = new Set(['account', 'usage', 'skills', 'sessions', 'changes', 'autoApprove', 'computerUse', 'signInUrl', 'title']);
 
 module.exports = class ChatHost {
 	constructor(extensionUri, onMessage) {

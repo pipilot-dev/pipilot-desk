@@ -16,6 +16,7 @@ import { loadSkillsFromFs } from 'anyclaude-sdk/skills';
 import { usage } from './plan.mjs';
 import { LOCKED_SETTING, ideTools } from './ide-tool.mjs';
 import { previewServer } from './preview-tool.mjs';
+import { computerTool } from './computer-tool.mjs';
 
 const cwd = process.argv[2];
 process.chdir(cwd);
@@ -42,6 +43,11 @@ The person sees the files and your edits in the editor beside this chat. These r
 - A word like @src/app.ts in a message names a file or folder of the project: read it before you answer.
 - For work of several steps, keep a todo list with todo_write: the person watches it.
 - After you change an app that has a preview, open it and use it like a person would before you say the change works.`;
+
+const COMPUTER_ON = `
+- mcp__ide__computer sees the screen and uses the mouse and keyboard in other apps. The person turned it on for you: use it only for what they asked.`;
+const COMPUTER_OFF = `
+- You cannot see the screen or use other apps now. If the person asks for that, tell them to turn on "Computer use" in the + menu of this chat.`;
 
 // What the person chose in the composer. The rule is enforced below as well as told: a model that ignores the text is
 // still refused.
@@ -88,6 +94,9 @@ let agent;
 let sessionId;
 let tier = DEFAULT_TIER;
 let autoApprove = false;
+let computerUse = false;
+/** The apps the person let the agent use in this conversation. */
+const allowedApps = new Set();
 const allowed = new Set();
 let token = '';
 // One id per message the person sends. The server charges a prompt once per id, however many model calls the agent
@@ -134,7 +143,7 @@ function createAgent(resume) {
 	sessionId ??= newSessionId();
 	agent = new PiPilotAgent({
 		cwd, tier, yolo: false, sessionId, resume,
-		addendum: ADDENDUM,
+		addendum: ADDENDUM + (computerUse ? COMPUTER_ON : COMPUTER_OFF),
 		headers: modelHeaders,
 		skills,
 		onAskUser: question => ask({ type: 'question', question }),
@@ -144,7 +153,12 @@ function createAgent(resume) {
 			useBrowser: request => ask({ type: 'browser', request }),
 			// Asked also when the agent runs freely: the person may be signed in there.
 			mayUse: async site => await ask({ type: 'permission', tool: 'mcp__ide__preview', input: { action: 'open', site }, once: true }) === 'allow',
-		}, ideTools((kind, input) => ask({ type: 'ide', kind, input }))), pipilot_account: accountServer },
+		}, [...ideTools((kind, input) => ask({ type: 'ide', kind, input })), ...computerUse ? [computerTool({
+			act: async request => await ask({ type: 'computer', request }) ?? { error: 'Stopped.' },
+			// Asked also when the agent runs freely: this reaches beyond the project.
+			mayUse: async input => await ask({ type: 'permission', tool: 'mcp__ide__computer', input, once: true }) === 'allow',
+			allowed: allowedApps,
+		})] : []]), pipilot_account: accountServer },
 		onNotice: text => send({ type: 'notice', text }),
 	});
 	agent.setPermissionHandler(async ({ tool, input }) => {
@@ -156,7 +170,7 @@ function createAgent(resume) {
 		// Changing the IDE outlives this project, so it is asked every time, also when the agent runs freely.
 		if (tool === 'mcp__ide__change' && input.action === 'setting' && LOCKED_SETTING.test(input.key)) return { decision: 'deny', message: 'Only the person can change that setting, in Settings: it guards what the agent and extensions may do.' };
 		if (tool === 'mcp__ide__change') return await ask({ type: 'permission', tool, input, once: true }) === 'allow' ? 'allow' : 'deny';
-		if (autoApprove || allowed.has(tool) || tool === 'mcp__ide__preview' || READS_ACCOUNT.test(tool)) return 'allow';
+		if (autoApprove || allowed.has(tool) || tool === 'mcp__ide__preview' || tool === 'mcp__ide__computer' || READS_ACCOUNT.test(tool)) return 'allow';
 		const answer = await ask({ type: 'permission', tool, input });
 		if (answer === 'always') allowed.add(tool);
 		return answer === 'allow' || answer === 'always' ? 'allow' : 'deny';
@@ -175,7 +189,17 @@ async function account() {
 	}
 }
 
+let toolsChanged = false;
+function refreshTools() {
+	if (!toolsChanged) return;
+	toolsChanged = false;
+	if (!agent) return;
+	agent.abort();
+	createAgent(true);
+}
+
 async function run(prompt) {
+	refreshTools();
 	running = true;
 	mode = prompt.mode;
 	send({ type: 'busy', busy: true });
@@ -272,7 +296,15 @@ const handlers = {
 	},
 	tier: ({ value }) => { if (TIERS.includes(value)) { tier = value; agent?.setTier(value); } },
 	autoApprove: ({ value }) => { autoApprove = value === true; },
-	newChat: () => { handlers.stop(); agent = undefined; sessionId = undefined; allowed.clear(); },
+	computerUse: ({ value }) => {
+		if (computerUse === (value === true)) return;
+		computerUse = value === true;
+		allowedApps.clear();
+		// The tools of a running agent are fixed: it is made again on the same conversation, now or when it is done.
+		toolsChanged = true;
+		if (!running) refreshTools();
+	},
+	newChat: () => { handlers.stop(); agent = undefined; sessionId = undefined; allowed.clear(); allowedApps.clear(); },
 	sessions: async () => send({ type: 'sessions', sessions: (await store.list()).filter(row => row.cwd === cwd).slice(0, 30).map(({ sessionId: id, title, updatedAt }) => ({ id, title: titleOf(title), updatedAt })) }),
 	open: async ({ id }) => {
 		handlers.newChat();

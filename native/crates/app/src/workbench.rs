@@ -249,6 +249,7 @@ mod comment_thread_widget;
 pub mod comments;
 mod comments_view;
 mod color_picker;
+mod computer_use;
 mod standalone_color_picker;
 mod inlay_hints;
 mod debug_inline_values;
@@ -438,6 +439,7 @@ pub struct Workbench {
     diagnostics: diagnostics::Diagnostics,
     accessibility: accessibility::AccessibilityState,
     metered: power::MeteredConnection,
+    computer_use: computer_use::ComputerUse,
     relauncher: relauncher::Relauncher,
     /// Linux: a press on the title bar of a frameless window (title_bar_style.rs `drag_region`).
     title_bar_press: title_bar_style::TitleBarPress,
@@ -948,6 +950,7 @@ impl Workbench {
             diagnostics: Default::default(),
             accessibility,
             metered: Default::default(),
+            computer_use: Default::default(),
             relauncher: Default::default(),
             title_bar_press: Default::default(),
             native_title_bar: false,
@@ -1319,6 +1322,7 @@ impl Workbench {
         workbench.register_welcome_page_commands();
         workbench.register_playground_commands();
         workbench.register_process_explorer_commands();
+        workbench.register_computer_use_commands();
         workbench.register_auxiliary_window_commands();
         workbench.register_debug_commands();
         workbench.register_debug_console_commands();
