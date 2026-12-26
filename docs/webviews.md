@@ -91,6 +91,15 @@ The browser tab is two views. An extension webview draws its toolbar and own pag
 
 **Invariant:** PiPilot reads and uses pages of this computer freely, and any other site only after the person allowed it (`extensions/builtin/pipilot/browser.js::use`, `port/tools/package/browser.test.ts`).
 
+## PiPilot's chat has no webview
+
+The side panel `pipilot.chat` and the tab `pipilot.chatTab` of the extension `pipilot.pipilot` are webviews to the extension and to nothing else. `app/src/workbench/chat.rs` draws them with GPUI, so an open chat starts no web engine. The extension posts the same messages as to a page, `app/src/workbench/chat.rs::receive` takes them, and a `Post` event goes back as `$onMessage`.
+
+- `webview_panels.rs::update_webview_panels` makes the chat when the panel first shows (`WebviewPanel.chat`), instead of `WebviewPanel.webview`. The chat posts `ready`, and the extension answers with the conversation so far, also after an extension host restart (`open_chat`).
+- `app/src/workbench/chat/story.rs` turns the messages into items, `app/src/workbench/chat/thread.rs` draws an item, `app/src/workbench/chat/draw.rs` draws what is around them. The conversation is a virtual `list`: only the items in view are laid out, and only the chat is drawn again while a reply streams in.
+- Links in a reply open web pages in the browser and project files in the editor, nothing else (`app/src/workbench/chat/markdown.rs`).
+- `app/src/workbench/chat/tests.rs` drives a drawn chat with keys and messages, and holds its colours to a contrast on every built-in theme.
+
 ## Lifetime
 
 A panel outlives its webview. `WebviewPanel` holds the HTML, options and state; `WebviewPanel.webview` is an `Option`.

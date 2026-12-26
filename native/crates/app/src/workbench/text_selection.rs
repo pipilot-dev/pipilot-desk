@@ -349,7 +349,7 @@ pub(super) fn text_rows(layout: &TextLayout, range: std::ops::Range<usize>) -> V
 }
 
 /// The character boundary of the drawn text nearest to `position`: on its row, or the row it is level with.
-fn closest_index(layout: &TextLayout, position: Point<Pixels>) -> usize {
+pub(super) fn closest_index(layout: &TextLayout, position: Point<Pixels>) -> usize {
     let line_height = layout.line_height();
     let mut origin = layout.bounds().origin;
     let mut start = 0;
@@ -366,7 +366,7 @@ fn closest_index(layout: &TextLayout, position: Point<Pixels>) -> usize {
 }
 
 /// The word around the boundary `at` for a double click: a run of letters, digits and `_`, else the character there.
-fn word_at(text: &str, at: usize) -> std::ops::Range<usize> {
+pub(super) fn word_at(text: &str, at: usize) -> std::ops::Range<usize> {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let Some(here) = text[at..].chars().next().or_else(|| text[..at].chars().next_back()) else { return at..at };
     if !is_word(here) {

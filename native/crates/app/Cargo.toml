@@ -49,7 +49,7 @@ search = { path = "../search" }
 textmate = { path = "../textmate" }
 treesitter = { path = "../treesitter" }
 zed_extensions = { path = "../zed_extensions" }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 url = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]

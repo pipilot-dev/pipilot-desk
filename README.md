@@ -23,7 +23,8 @@ Previews need [Node.js](https://nodejs.org) 22 or later. The agent needs nothing
 | Part | Folder |
 | --- | --- |
 | The app: windows, editor, terminal | `native/` (Rust, GPUI) |
-| The PiPilot chat and previews | `extensions/builtin/pipilot/` |
+| The chat you see | `native/crates/app/src/workbench/chat/` |
+| What the chat, browser and previews do | `extensions/builtin/pipilot/` |
 | The agent process behind the chat | `extensions/pipilot-engine/` |
 | Colours and default settings | `extensions/builtin/pipilot-theme/` |
 | Names, links and the update address | `port/product.json` |

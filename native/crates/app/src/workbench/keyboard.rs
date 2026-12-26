@@ -309,7 +309,7 @@ impl Workbench {
             self.log_keybinding(&format!("| Converted keydown event - modifiers: [{}], code: {code}, keyCode: {} ('{}')", modifiers.join(","), chord.key, crate::keybindings::key_codes::KEY_CODES[chord.key].0));
         }
         // isKeyInComposition: the IME owns the keys while it composes.
-        if self.marked_text.is_some() || self.input_composing() || self.terminal_composing(window) {
+        if self.marked_text.is_some() || self.input_composing() || self.chat_composing(window, cx) || self.terminal_composing(window) {
             self.cancel_keybinding_repeat();
             self.log_keybinding("+ Ignoring keybinding dispatch because an IME composition is in progress.");
             return;
@@ -425,7 +425,7 @@ impl Workbench {
             }
             // coreCommands.ts: the command acts on the code editor with the focus. In an input the port draws itself the key
             // is the input's own, where the command would act on the active editor.
-            Resolution::KbFound { command, .. } if !in_chord_mode && is_text_command(&command) && self.focused_input(window).is_some() => {
+            Resolution::KbFound { command, .. } if !in_chord_mode && is_text_command(&command) && (self.focused_input(window).is_some() || self.focused_chat(window, cx).is_some()) => {
                 self.log_keybinding(&format!("+ Leaving {command} to the focused input."));
                 return false;
             }

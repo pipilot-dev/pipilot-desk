@@ -24,7 +24,7 @@ exports.activate = context => {
 	let busy = false;
 	let engine;
 	let tab;
-	const chat = new ChatHost(context.extensionUri, fromChat);
+	const chat = new ChatHost(fromChat);
 	const post = message => chat.post(message);
 	const showChat = () => tab ? tab.reveal(undefined, false) : vscode.commands.executeCommand('pipilot.chat.focus');
 	// The preview that the chat's tab covered to ask something: it comes back once that is answered.
@@ -130,6 +130,8 @@ exports.activate = context => {
 	function useTab(panel) {
 		tab?.dispose();
 		tab = panel;
+		// A tab that comes back from the last session may still say that something finished.
+		panel.title = 'PiPilot';
 		panel.iconPath = { light: vscode.Uri.joinPath(context.extensionUri, 'media/tab-light.svg'), dark: vscode.Uri.joinPath(context.extensionUri, 'media/tab-dark.svg') };
 		const attached = chat.attach(panel.webview, 'tab');
 		panel.onDidChangeViewState(() => { if (panel.visible) panel.title = 'PiPilot'; });

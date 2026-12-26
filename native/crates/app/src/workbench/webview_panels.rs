@@ -86,6 +86,8 @@ pub(super) struct WebviewPanel {
     icon: Option<(PathBuf, PathBuf)>,
     /// Created when the editor first shows; released while hidden unless `retainContextWhenHidden`.
     pub(super) webview: Option<Webview>,
+    /// PiPilot's chat, which the IDE draws itself in place of a webview (chat.rs).
+    pub(super) chat: Option<gpui::Entity<super::chat::Chat>>,
     /// The website of a browser tab, over the toolbar `webview` draws (`webview::site`).
     site: Option<SitePage>,
     /// overlayWebview.ts `_firstLoadPendingMessages`: the messages posted before the first webview was made.
@@ -165,6 +167,10 @@ impl Workbench {
                 if let Some(panel) = self.webview_panel_mut(&handle) {
                     panel.html = arg(1).as_str().unwrap_or_default().to_owned();
                     panel.update_content();
+                    // The extension took the panel (again): the chat asks it for the conversation.
+                    if panel.chat.is_some() {
+                        self.open_chat(&handle, cx);
+                    }
                 }
             }
             "$setOptions" => {
@@ -186,6 +192,10 @@ impl Workbench {
                 // deserializeWebviewMessage runs in the host page's bridge, where the ArrayBuffers are made.
                 let buffers: Vec<Value> = args.iter().skip(2).map(|buffer| buffer[VSBUFFER_KEY].clone()).collect();
                 let message = json!({ "message": arg(1), "buffers": buffers });
+                if let Some(chat) = panel.chat.clone() {
+                    chat.update(cx, |chat, cx| chat.receive(&super::chat::chat_message(&message["message"]), cx));
+                    return Outcome::Ready(Ok(json!(true)));
+                }
                 match (&mut panel.webview, &mut panel.first_load_messages) {
                     (Some(webview), _) => webview.send("message", message),
                     (None, Some(pending)) => pending.push(message),
@@ -326,6 +336,10 @@ impl Workbench {
     /// given that color, shows through the page instead.
     pub(super) fn webview_body(&self, matches: impl Fn(&WebviewPanel) -> bool, background: gpui::Rgba) -> Div {
         let panel = self.webview_panels.panels.iter().find(|panel| matches(panel));
+        if let Some(chat) = panel.and_then(|panel| panel.chat.clone()) {
+            let style = gpui::StyleRefinement::default().size_full();
+            return div().flex_1().min_h_0().min_w_0().child(gpui::AnyView::from(chat).cached(style));
+        }
         let webview = panel.filter(|panel| !panel.covered).and_then(|panel| panel.webview.as_ref());
         let element = webview.and_then(Webview::element);
         let view = webview.filter(|_| element.is_none()).map(Webview::view);
@@ -379,13 +393,18 @@ impl Workbench {
         let modal = modal.map(|editor| (editor.document().scheme.clone(), editor.document().path.clone(), editor.model_id));
         let gpui_focused = window.focused(cx).is_some();
         let mut created = Vec::new();
+        let mut chats = Vec::new();
         let mut revived = Vec::new();
         for panel in &mut self.webview_panels.panels {
             let shown = match panel.scheme == WEBVIEW_VIEW_SCHEME {
                 true => visible_views.contains(&panel.path),
                 false => visible_editors.iter().any(|visible| panel.covers(visible)),
             };
-            if shown && panel.webview.is_none() && !panel.unavailable && webview::supported() {
+            if panel.is_chat() {
+                if shown && panel.chat.is_none() && !panel.revive && !panel.unavailable && !panel.html.is_empty() {
+                    chats.push(panel.handle.clone());
+                }
+            } else if shown && panel.webview.is_none() && !panel.unavailable && webview::supported() {
                 created.push(panel.handle.clone());
             }
             if shown && panel.revive {
@@ -409,6 +428,10 @@ impl Workbench {
         for handle in created {
             self.create_webview(&handle, window, cx);
         }
+        for handle in chats {
+            self.create_chat(&handle, window, cx);
+        }
+        self.update_chats(window, cx);
         for handle in revived {
             self.revive_webview_panel(&handle, cx);
         }
@@ -789,6 +812,10 @@ impl Workbench {
     /// Focuses the panel's webview, or does once it is created on the next render.
     pub(super) fn focus_webview_panel(&mut self, handle: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.update_webview_panels(window, cx);
+        if let Some(chat) = self.webview_panel_mut(handle).and_then(|panel| panel.chat.clone()) {
+            super::chat::focus_chat(&chat, window, cx);
+            return;
+        }
         // An element's view takes the keyboard with its own focus handle; another takes it from a blurred GPUI.
         match self.webview_panel_mut(handle).and_then(|panel| panel.webview.as_ref()).and_then(|webview| webview.focus_handle(cx)) {
             Some(focus) => window.focus(&focus, cx),
@@ -994,7 +1021,11 @@ impl Workbench {
     /// index.html `handleInnerKeydown` prevents these keys except Select All and forwards them as `did-keydown`.
     /// On Windows the host page leaves paste shortcuts to WebView2.
     /// shortcut: a custom menu's item (`action-menu-item`) with the focus does not count as the active webview editor's.
-    pub(super) fn run_in_webview(&mut self, command: &str, args: &[Value]) -> bool {
+    pub(super) fn run_in_webview(&mut self, command: &str, args: &[Value], window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(chat) = self.focused_chat(window, cx) {
+            chat.update(cx, |chat, cx| chat.edit_command(command, window, cx));
+            return true;
+        }
         let webview = if args.first().is_some_and(|arg| arg.get("webview").is_some()) {
             let Some(handle) = self.webview_panels.context_menu_panel.clone() else { return false };
             self.webview_panel_mut(&handle).and_then(|panel| panel.webview.as_mut())
@@ -1056,6 +1087,7 @@ impl WebviewPanel {
             state: Value::Null,
             icon: None,
             webview: None,
+            chat: None,
             site: None,
             first_load_messages: Some(Vec::new()),
             custom,
@@ -1071,6 +1103,11 @@ impl WebviewPanel {
             revive: false,
             unavailable: false,
         }
+    }
+
+    /// PiPilot's chat, which gets no webview.
+    pub(super) fn is_chat(&self) -> bool {
+        super::chat::is_chat(&self.view_type, &self.extension_id)
     }
 
     /// PiPilot's browser tab: the only panel that gets a website of its own.

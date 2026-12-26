@@ -1,0 +1,1033 @@
+//! Around the conversation: the start screen, what waits above the message box, the box itself, its menus, the history.
+
+use std::rc::Rc;
+
+use gpui::{Anchor, AnyElement, Context, Div, ExternalPaths, FontWeight, MouseButton, SharedString, Stateful, Window, anchored, deferred, div, list, prelude::*, px, relative};
+use serde_json::{Value, json};
+
+use super::field::FieldId;
+use super::ink::{DISPLAY, Logo, icon, logo, ring, wash};
+use super::markdown::Text;
+use super::story::{AskKind, Mode, Status};
+use super::thread::MEASURE;
+use super::tools::{base, plural};
+use super::{Act, Chat, Menu, MenuKind, Row, Session, now};
+
+fn act(act: impl Fn(&mut Chat, &mut Window, &mut Context<Chat>) + 'static) -> Act {
+    Rc::new(act)
+}
+
+fn row(glyph: &'static str, label: impl Into<SharedString>, hint: impl Into<SharedString>, current: bool, act: Act) -> Row {
+    Row { glyph, label: label.into(), hint: hint.into(), current, act }
+}
+
+/// A tier's name, what it is for and its icon.
+fn tier(id: &str) -> (SharedString, &'static str, &'static str) {
+    match id {
+        "nitro" => ("Nitro".into(), "Quick, with an eye for design", "bolt"),
+        "pilot" => ("Pilot".into(), "Smartest, for hard work", "spark"),
+        "lite" => ("Lite".into(), "Fast, for small changes", "cloud"),
+        other => (other.to_owned().into(), "", "spark"),
+    }
+}
+
+/// A mode's icon, what it does and what to write in it.
+fn mode_words(mode: Mode) -> (&'static str, &'static str, &'static str) {
+    match mode {
+        Mode::Agent => ("infinity", "Builds, edits and tests", "Describe what to build or change"),
+        Mode::Plan => ("map", "Studies the project and writes a plan first", "Describe an idea to plan"),
+        Mode::Ask => ("question", "Answers questions, changes nothing", "Ask about this project"),
+    }
+}
+
+fn ago(time: f64) -> String {
+    let minutes = ((now() - time) / 60_000.).round() as i64;
+    match minutes {
+        ..1 => "now".into(),
+        1..60 => format!("{minutes}m"),
+        60..1440 => format!("{}h", (minutes + 30) / 60),
+        1440..43_200 => format!("{}d", (minutes + 720) / 1440),
+        _ => chrono::DateTime::from_timestamp_millis(time as i64).map(|time| time.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string()).unwrap_or_default(),
+    }
+}
+
+const REVIEW: &str = "Review the uncommitted changes in this project for bugs, security problems and anything unfinished. List what you find, most serious first.";
+const TEST: &str = "Write tests for the code I changed most recently, run them, and fix what fails.";
+const TRY: &str = "Open the preview and test the main screen like a first-time user. Fix what is broken.";
+const EXPLAIN: &str = "Explain how this project is put together and where to start.";
+
+impl Chat {
+    // ---- Menus -------------------------------------------------------------------------------------------------------
+
+    fn rows(&self, kind: MenuKind, query: &str) -> Vec<Row> {
+        match kind {
+            MenuKind::Mode => Mode::ALL.into_iter().map(|mode| row(mode_words(mode).0, mode.label(), mode_words(mode).1, self.mode == mode, act(move |chat, _, cx| chat.set_mode(mode, cx)))).collect(),
+            MenuKind::Tier => self
+                .facts
+                .tiers
+                .iter()
+                .map(|id| {
+                    let (label, hint, glyph) = tier(id);
+                    let chosen = id.clone();
+                    row(glyph, label, hint, self.facts.tier == *id, act(move |chat, _, cx| {
+                        chat.facts.tier = chosen.clone();
+                        chat.post(json!({ "type": "tier", "value": chosen }), cx);
+                    }))
+                })
+                .collect(),
+            MenuKind::Auto => vec![
+                row("shield", "Ask first", "You approve each edit and command", !self.facts.runs_freely, act(|chat, _, cx| chat.post(json!({ "type": "autoApprove", "value": false }), cx))),
+                row("bolt", "Run freely", "PiPilot works without stopping to ask", self.facts.runs_freely, act(|chat, _, cx| chat.post(json!({ "type": "autoApprove", "value": true }), cx))),
+            ],
+            MenuKind::Add => {
+                let on = self.facts.computer;
+                vec![
+                    row("image", "Image", "Or paste one", false, act(|chat, _, cx| chat.post(json!({ "type": "pickImages" }), cx))),
+                    row("at", "File or folder", "Or type @", false, act(|chat, _, cx| chat.edit_field(FieldId::Message, cx, |field| {
+                        let gap = field.before().chars().next_back().is_some_and(|c| !c.is_whitespace());
+                        field.input.insert(None, if gap { " @" } else { "@" });
+                    }))),
+                    row("code", "Selected code", "", false, act(|chat, _, cx| chat.post(json!({ "type": "addSelection" }), cx))),
+                    row("phone", "Open a preview", "", false, act(|chat, _, cx| chat.command("pipilot.preview", cx))),
+                    row("computer", "Computer use", if on { "On: click to turn off" } else { "Off: let PiPilot use other apps" }, on, act(move |chat, _, cx| chat.post(json!({ "type": "computerUse", "value": !on }), cx))),
+                ]
+            }
+            MenuKind::Commands => {
+                fn clear(chat: &mut Chat, cx: &mut Context<Chat>) {
+                    chat.set_message(String::new(), cx);
+                }
+                let command = |name: &'static str| act(move |chat, _, cx| {
+                    clear(chat, cx);
+                    chat.command(name, cx);
+                });
+                let mode = |mode| act(move |chat, _, cx| {
+                    clear(chat, cx);
+                    chat.set_mode(mode, cx);
+                });
+                let words = |words: &'static str| act(move |chat, _, cx| chat.set_message(words.to_owned(), cx));
+                let mut rows = vec![
+                    row("plus", "/new", "Start a new chat", false, command("pipilot.newChat")),
+                    row("map", "/plan", "Plan before building", false, mode(Mode::Plan)),
+                    row("question", "/ask", "Ask without changing anything", false, mode(Mode::Ask)),
+                    row("search", "/review", "Review my changes for bugs", false, words(REVIEW)),
+                    row("check", "/test", "Write and run tests", false, words(TEST)),
+                    row("phone", "/preview", "Open the app in a tab", false, command("pipilot.preview")),
+                    row("clock", "/history", "Earlier chats", false, act(|chat, _, cx| {
+                        clear(chat, cx);
+                        chat.post(json!({ "type": "sessions" }), cx);
+                        chat.show_history(cx);
+                    })),
+                    if self.tab { row("side", "/side", "Move the chat to the side panel", false, command("pipilot.openInSide")) } else { row("tab", "/tab", "Open the chat as an editor tab", false, command("pipilot.openInTab")) },
+                ];
+                rows.extend(self.facts.skills.iter().map(|(name, description)| {
+                    let words = format!("/{name} ");
+                    row("spark", format!("/{name}"), description.clone(), false, act(move |chat, _, cx| chat.set_message(words.clone(), cx)))
+                }));
+                let query = query.to_lowercase();
+                rows.retain(|row| row.label[1..].to_lowercase().contains(&query));
+                rows.truncate(10);
+                rows
+            }
+            MenuKind::Files => Vec::new(),
+        }
+    }
+
+    fn open_menu(&mut self, kind: MenuKind, rows: Vec<Row>, cx: &mut Context<Self>) {
+        self.scrolls.remove("menu");
+        self.menu = (!rows.is_empty()).then(|| Menu { kind, picked: rows.iter().position(|row| row.current).unwrap_or(0), rows });
+        cx.notify();
+    }
+
+    fn toggle_menu(&mut self, kind: MenuKind, window: &mut Window, cx: &mut Context<Self>) {
+        // The arrow keys and Enter pick from the message box.
+        window.focus(&self.message.focus.clone(), cx);
+        let closed = self.just_closed.take() == Some(kind);
+        if closed || self.menu.as_ref().is_some_and(|menu| menu.kind == kind) {
+            self.menu = None;
+            cx.notify();
+            return;
+        }
+        self.open_menu(kind, self.rows(kind, ""), cx);
+    }
+
+    /// The `@word` or `/word` before the caret.
+    fn typing(&self) -> Option<(MenuKind, String)> {
+        let before = self.message.before();
+        if let Some(word) = before.strip_prefix('/') {
+            return word.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_').then(|| (MenuKind::Commands, word.to_owned()));
+        }
+        let word = before.rsplit(char::is_whitespace).next()?.strip_prefix('@')?;
+        word.chars().all(|c| c.is_alphanumeric() || "./-_".contains(c)).then(|| (MenuKind::Files, word.to_owned()))
+    }
+
+    pub(super) fn suggest(&mut self, cx: &mut Context<Self>) {
+        match self.typing() {
+            Some((MenuKind::Commands, word)) => self.open_menu(MenuKind::Commands, self.rows(MenuKind::Commands, &word), cx),
+            Some((_, word)) => {
+                if self.menu.as_ref().is_some_and(|menu| menu.kind != MenuKind::Files) {
+                    self.menu = None;
+                }
+                self.post(json!({ "type": "files", "query": word }), cx);
+            }
+            None => self.menu = None,
+        }
+    }
+
+    pub(super) fn offer_files(&mut self, message: &Value) {
+        let Some((MenuKind::Files, word)) = self.typing().filter(|(_, word)| message["query"] == word.as_str()) else { return };
+        let rows: Vec<Row> = super::list_of(&message["files"])
+            .filter_map(Value::as_str)
+            .map(|file| {
+                let (chosen, length) = (format!("@{file} "), word.chars().count() + 1);
+                let folder = file.trim_end_matches('/').rsplit_once('/').map(|(folder, _)| folder.to_owned()).unwrap_or_default();
+                row(if file.ends_with('/') { "folder" } else { "file" }, base(file).to_owned(), folder, false, act(move |chat, _, cx| {
+                    let end = chat.message.input.selection.1;
+                    chat.edit_field(FieldId::Message, cx, |field| field.input.insert(Some(end.saturating_sub(length)..end), &chosen));
+                    chat.menu = None;
+                }))
+            })
+            .collect();
+        self.menu = (!rows.is_empty()).then_some(Menu { kind: MenuKind::Files, rows, picked: 0 });
+    }
+
+    /// The open menu when it is `kind`, above the element it is a child of.
+    fn menu(&mut self, kind: &[MenuKind], wide: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.menu.as_ref().filter(|menu| kind.contains(&menu.kind))?;
+        let (kind, picked) = (menu.kind, menu.picked);
+        let mut rows = div().flex().flex_col();
+        for (index, entry) in menu.rows.iter().enumerate() {
+            let (faint, ember) = (self.ink.faint, self.ink.ember);
+            rows = rows.child(
+                div()
+                    .id(("menu-row", index))
+                    .role(gpui::Role::MenuItem)
+                    .aria_label(entry.label.clone())
+                    .aria_selected(index == picked)
+                    .flex()
+                    .items_center()
+                    .gap(px(11.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(10.))
+                    .cursor_pointer()
+                    .when(index == picked, |row| row.bg(wash(0.16)))
+                    .on_mouse_move(cx.listener(move |chat, _, _, cx| {
+                        if let Some(menu) = chat.menu.as_mut().filter(|menu| menu.picked != index) {
+                            menu.picked = index;
+                            cx.notify();
+                        }
+                    }))
+                    // On the press, which leaves the keyboard in the message box.
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |chat, _, window, cx| {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        if let Some(menu) = chat.menu.take() {
+                            (menu.rows[index].act.clone())(chat, window, cx);
+                            chat.focus_soon |= !chat.history;
+                            cx.notify();
+                        }
+                    }))
+                    .child(icon(entry.glyph, 16., ember))
+                    .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(entry.label.clone()))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(14.)).text_color(faint).child(entry.hint.clone()))
+                    .children(entry.current.then(|| icon("check", 15., ember))),
+            );
+        }
+        let heading = match kind {
+            MenuKind::Commands => Some("Commands"),
+            MenuKind::Files => Some("Files and folders"),
+            _ => None,
+        };
+        let width = self.width.get();
+        let wide = wide.then(|| (width - px(28.)).min(px(MEASURE - 28.)));
+        let handle = self.scrolls.entry("menu".into()).or_default().clone();
+        let card = div()
+            .id("menu")
+            .role(gpui::Role::Menu)
+            .occlude()
+            .map(|card| match wide {
+                Some(wide) => card.w(wide),
+                None => card.min_w(px(300.)).max_w((width - px(24.)).max(px(280.))),
+            })
+            .p(px(6.))
+            .rounded(px(15.))
+            .bg(self.ink.menu)
+            .border_1()
+            .border_color(self.ink.edge)
+            .shadow(self.ink.shadow())
+            .font(self.ink.sans(FontWeight::NORMAL))
+            .text_size(px(15.))
+            .line_height(px(23.))
+            .text_color(self.ink.text)
+            .on_mouse_down_out(cx.listener(|chat, _, _, cx| {
+                chat.just_closed = chat.menu.take().map(|menu| menu.kind);
+                cx.notify();
+            }))
+            .children(heading.map(|heading| div().px(px(10.)).pt(px(4.)).pb(px(4.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(self.ink.faint).child(heading)))
+            .child(div().id("menu-rows").max_h(px(380.)).overflow_y_scroll().track_scroll(&handle).child(rows));
+        Some(div().absolute().top(px(-8.)).left_0().child(deferred(anchored().anchor(Anchor::BottomLeft).snap_to_window_with_margin(px(12.)).child(card)).with_priority(1)).into_any_element())
+    }
+
+    // ---- The message box ---------------------------------------------------------------------------------------------
+
+    fn pill(&self, id: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
+        let (lift, text) = (self.ink.lift, self.ink.text);
+        self.ink.button(id, label).relative().flex().flex_none().items_center().gap(px(6.)).px(px(9.)).h(px(32.)).rounded_full().text_size(px(14.)).whitespace_nowrap().text_color(self.ink.soft).hover(move |style| style.bg(lift).text_color(text))
+    }
+
+    fn composer(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let narrow = self.width.get() < px(430.);
+        let hint: SharedString = match (self.busy, narrow) {
+            (true, _) => "Add a follow-up".into(),
+            (_, true) => mode_words(self.mode).2.into(),
+            _ => format!("{}  ·  @ files  / commands", mode_words(self.mode).2).into(),
+        };
+        let focused = self.message.focus.is_focused(window);
+        let (soft, faint, ember) = (self.ink.soft, self.ink.faint, self.ink.ember);
+        let (tier_name, ..) = tier(&self.facts.tier);
+        let free = self.facts.runs_freely;
+        let menus = [MenuKind::Add, MenuKind::Mode, MenuKind::Tier, MenuKind::Auto].map(|kind| self.menu(&[kind], false, cx));
+        let [add_menu, mode_menu, tier_menu, auto_menu] = menus;
+        let suggestions = self.menu(&[MenuKind::Commands, MenuKind::Files], true, cx);
+        let special = self.mode != Mode::Agent;
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .mt(px(9.))
+            .child(div().relative().flex_none().children(add_menu).child(self.ink.round("add", "plus", 32., "Add context").on_click(cx.listener(|chat, _, window, cx| chat.toggle_menu(MenuKind::Add, window, cx)))))
+            .child(
+                self.pill("mode", format!("Mode: {}", self.mode.label()))
+                    .mx(px(2.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .bg(if special { wash(0.16) } else { self.ink.lift })
+                    .text_color(if special { ember } else { self.ink.text })
+                    .children(mode_menu)
+                    .child(icon(mode_words(self.mode).0, 16., if special { ember } else { soft }))
+                    .child(self.mode.label())
+                    .child(icon("chevron", 12., faint))
+                    .on_click(cx.listener(|chat, _, window, cx| chat.toggle_menu(MenuKind::Mode, window, cx))),
+            )
+            .children((!self.facts.tiers.is_empty()).then(|| {
+                self.pill("tier", format!("Model: {tier_name}")).children(tier_menu).child(tier_name.clone()).child(icon("chevron", 12., faint)).on_click(cx.listener(|chat, _, window, cx| chat.toggle_menu(MenuKind::Tier, window, cx)))
+            }))
+            .children((!special).then(|| {
+                let color = if free { ember } else { soft };
+                self.pill("auto", if free { "Runs freely" } else { "Asks first" })
+                    .text_color(color)
+                    .tooltip(self.ink.tip(if free { "PiPilot edits and runs commands without asking" } else { "PiPilot asks before it edits or runs commands" }))
+                    .children(auto_menu)
+                    .child(icon(if free { "bolt" } else { "shield" }, 16., color))
+                    .when(!narrow, |pill| pill.child(if free { "Runs freely" } else { "Asks first" }))
+                    .on_click(cx.listener(|chat, _, window, cx| chat.toggle_menu(MenuKind::Auto, window, cx)))
+            }))
+            .child(div().flex_1())
+            .child(self.send_button(cx));
+        let edge = self.ink.edge;
+        let pictures = (!self.pictures.is_empty()).then(|| {
+            div().flex().flex_wrap().gap(px(9.)).px(px(6.)).pb(px(11.)).children(self.pictures.iter().enumerate().map(|(index, picture)| {
+                div()
+                    .relative()
+                    .child(gpui::img(picture.image.clone()).size(px(64.)).object_fit(gpui::ObjectFit::Cover).rounded(px(11.)).border_1().border_color(edge))
+                    .child(
+                        self.ink
+                            .button(("remove-image", index), "Remove image")
+                            .absolute()
+                            .top(px(-6.))
+                            .right(px(-6.))
+                            .size(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(self.ink.text)
+                            .child(icon("close", 12., self.ink.page))
+                            .on_click(cx.listener(move |chat, _, _, cx| {
+                                if index < chat.pictures.len() {
+                                    chat.pictures.remove(index);
+                                }
+                                cx.notify();
+                            })),
+                    )
+            }))
+        });
+        let tall = if self.tab && !self.story.has_turns() { 64. } else { 48. };
+        let field = self.draw_field(FieldId::Message, hint, (f32::from(window.viewport_size().height) * 0.38).max(120.), window, cx);
+        div()
+            .id("composer")
+            .relative()
+            .cursor_text()
+            .on_mouse_down(MouseButton::Left, cx.listener(|chat, _, window, cx| {
+                window.focus(&chat.message.focus.clone(), cx);
+                window.prevent_default();
+            }))
+            .bg(self.ink.raise)
+            .border_1()
+            .border_color(if focused { wash(0.7) } else { edge })
+            .rounded(px(20.))
+            .px(px(11.))
+            .pt(px(13.))
+            .pb(px(9.))
+            .shadow(self.ink.shadow())
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(ember))
+            .children(suggestions)
+            .children(pictures)
+            .child(div().min_h(px(tall)).px(px(7.)).child(field))
+            .child(bar)
+            .into_any_element()
+    }
+
+    fn send_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (busy, written) = (self.busy, self.written());
+        let stop = busy && !written;
+        let label = if stop { "Stop" } else if busy { "Send next" } else { "Send" };
+        let button = self.ink.button("send", label).flex_none().size(px(36.)).rounded_full().flex().items_center().justify_center().tooltip(self.ink.tip(label));
+        if stop {
+            return button.bg(self.ink.text).child(div().size(px(11.)).rounded(px(3.)).bg(self.ink.page)).on_click(cx.listener(|chat, _, _, cx| chat.post(json!({ "type": "stop" }), cx)));
+        }
+        if !written {
+            return button.aria_disabled(true).cursor_default().bg(self.ink.lift).child(icon("up", 18., self.ink.faint));
+        }
+        button.bg(self.ink.flame()).hover(|style| style.opacity(0.92)).child(icon("up", 18., self.ink.on_ember)).on_click(cx.listener(|chat, _, _, cx| chat.submit(cx)))
+    }
+
+    fn foot(&self, cx: &mut Context<Self>) -> Div {
+        let (faint, text) = (self.ink.faint, self.ink.text);
+        let usage = &self.facts.usage;
+        let count = |key: &str| usage[key].as_i64();
+        let left = usage.is_object().then(|| {
+            let (premium, standard) = (count("premiumUsed").unwrap_or(0), count("standardUsed").unwrap_or(0));
+            match (count("premiumLimit"), count("standardLimit").unwrap_or(0)) {
+                (None, _) => (1., format!("{} prompts today", premium + standard)),
+                (Some(..0), _) => (1., "Unlimited prompts".to_owned()),
+                (Some(limit), _) if premium < limit => (1. - premium as f32 / limit as f32, format!("{} of {limit} premium prompts left", limit - premium)),
+                (_, ..0) => (1., "Premium used up, standard unlimited".to_owned()),
+                (_, limit) if standard < limit => (1. - standard as f32 / limit as f32, format!("{} standard prompts left", limit - standard)),
+                _ => (0., "No prompts left today".to_owned()),
+            }
+        });
+        let link = |id: &'static str, label: String| self.ink.button(id, label).flex().items_center().gap(px(7.)).min_w_0().px(px(4.)).rounded(px(6.)).whitespace_nowrap().hover(move |style| style.text_color(text));
+        div()
+            .flex()
+            .justify_between()
+            .gap(px(14.))
+            .px(px(5.))
+            .pt(px(6.))
+            .min_h(px(28.))
+            .text_size(px(13.))
+            .line_height(px(20.))
+            .text_color(faint)
+            .child(
+                link("folder", format!("Folder: {}", self.facts.folder))
+                    .tooltip(self.ink.tip("Open another folder"))
+                    .on_click(cx.listener(|chat, _, _, cx| chat.command("workbench.action.files.openFolder", cx)))
+                    .child(icon("folder", 14., faint))
+                    .child(div().min_w_0().truncate().child(self.facts.folder.clone())),
+            )
+            .children(left.map(|(part, words)| {
+                link("usage", words.clone())
+                    .tooltip(self.ink.tip("Resets at midnight UTC. See plans"))
+                    .on_click(cx.listener(|chat, _, _, cx| chat.open_page("https://pipilot.dev/pricing", cx)))
+                    .child(ring(part, &self.ink))
+                    .child(div().min_w_0().truncate().child(words))
+                    .children(usage["plan"].as_str().map(|plan| div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(self.ink.soft).child(plan.to_owned())))
+            }))
+    }
+
+    // ---- Above the message box ---------------------------------------------------------------------------------------
+
+    fn asks(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.story.asks.is_empty() {
+            return None;
+        }
+        let asks = std::mem::take(&mut self.story.asks);
+        let mut cards = div().flex().flex_col().gap(px(8.));
+        let mut answering = false;
+        for (at, ask) in asks.iter().enumerate() {
+            let card = div()
+                .id(("ask", at))
+                .role(gpui::Role::Group)
+                .aria_label(ask.title.clone())
+                .bg(self.ink.raise)
+                .border_1()
+                .border_color(wash(0.55))
+                .rounded(px(16.))
+                .px(px(16.))
+                .py(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .shadow(self.ink.shadow())
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .child(div().mt(px(3.)).child(icon(if matches!(ask.kind, AskKind::Permission { .. }) { "shield" } else { "question" }, 18., self.ink.ember)))
+                        .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).child(ask.title.clone())),
+                );
+            let answer = |value: Value| {
+                let id = ask.id.clone();
+                cx.listener(move |chat: &mut Chat, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Chat>| chat.answer_ask(&id, value.clone(), cx))
+            };
+            cards = cards.child(match &ask.kind {
+                AskKind::Permission { look, lines, text, code, once } => {
+                    let always = match look.kind {
+                        super::tools::Kind::Run => "Always allow commands",
+                        super::tools::Kind::Edit => "Always allow edits",
+                        _ => "Always allow this",
+                    };
+                    let row = div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .child(self.ink.primary(("allow", at), "Allow").child("Allow").child(div().opacity(0.6).text_size(px(13.)).child("↵")).on_click(answer(json!("allow"))))
+                        .children((!once).then(|| self.ink.quiet(("always", at), always).child(always).on_click(answer(json!("always")))))
+                        .child(self.ink.quiet(("skip", at), "Skip").child("Skip").on_click(answer(json!("deny"))));
+                    let (line, sink, color) = (self.ink.line, self.ink.sink, self.ink.text);
+                    let what = if lines.is_empty() {
+                        let words = match code {
+                            Some(language) => self.code_lines(format!("ask-{at}"), text, Some(language), color, true),
+                            None => div().text_size(px(14.)).line_height(px(21.)).child(self.marked(format!("ask-{at}"), &Text { text: text.clone(), marks: Vec::new() }, self.base(color, "\n"))),
+                        };
+                        self.scroller(format!("ask-box-{at}"), 230., words.px(px(14.)).py(px(11.))).bg(sink)
+                    } else {
+                        self.diff(format!("ask-diff-{at}"), lines, look.file.as_deref(), 120, 230.)
+                    };
+                    card.child(what.border_1().border_color(line).rounded(px(11.)).overflow_hidden()).child(row)
+                }
+                AskKind::Question { options, many, free, number, chosen } => {
+                    let mut choices = div().flex().flex_col().gap(px(7.));
+                    for (index, (label, description)) in options.iter().enumerate() {
+                        let on = chosen.contains(&index);
+                        let (ember, lift, id, only) = (self.ink.ember, self.ink.lift, ask.id.clone(), (!many).then(|| label.clone()));
+                        choices = choices.child(
+                            self.ink
+                                .button(SharedString::from(format!("choice-{at}-{index}")), label.clone())
+                                .when(*many, |choice| choice.aria_toggled(on.into()))
+                                .border_color(if on { ember } else { self.ink.edge })
+                                .when(on, |choice| choice.bg(lift))
+                                .hover(move |style| style.border_color(ember).bg(lift))
+                                .rounded(px(11.))
+                                .px(px(14.))
+                                .py(px(9.))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(label.clone()))
+                                .children((!description.is_empty()).then(|| div().text_size(px(14.)).text_color(self.ink.soft).child(description.clone())))
+                                .on_click(cx.listener(move |chat, _, _, cx| {
+                                    if let Some(only) = &only {
+                                        chat.answer_ask(&id, json!([only]), cx);
+                                        return;
+                                    }
+                                    if let Some(AskKind::Question { chosen, .. }) = chat.story.asks.iter_mut().find(|ask| ask.id == id).map(|ask| &mut ask.kind) {
+                                        if chosen.contains(&index) { chosen.retain(|other| *other != index) } else { chosen.push(index) }
+                                        chosen.sort_unstable();
+                                    }
+                                    cx.notify();
+                                })),
+                        );
+                    }
+                    let first = !std::mem::replace(&mut answering, true);
+                    let hint = if *number { "A number" } else if options.is_empty() { "Your answer" } else { "Something else" };
+                    let own = (*free && first).then(|| {
+                        let field = self.draw_field(FieldId::Answer, hint.into(), 120., window, cx);
+                        let boxed = self.input_box(self.answer.focus.is_focused(window)).flex_1().child(field);
+                        div().flex().gap(px(8.)).child(boxed).child(self.ink.primary(("answer", at), "Answer").child("Answer").on_click(cx.listener(|chat, _, _, cx| chat.finish_question(cx))))
+                    });
+                    card.when(!options.is_empty(), |card| card.child(choices)).children(own)
+                }
+            });
+        }
+        self.story.asks = asks;
+        Some(cards)
+    }
+
+    fn input_box(&self, focused: bool) -> Div {
+        div().min_w_0().px(px(13.)).py(px(7.)).rounded(px(10.)).bg(self.ink.sink).border_1().border_color(if focused { self.ink.ember } else { self.ink.edge })
+    }
+
+    fn tray(&self) -> Div {
+        div().bg(self.ink.raise).border_1().border_color(self.ink.line).rounded(px(13.)).overflow_hidden()
+    }
+
+    fn todos(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.story.todos.is_empty() || (self.story.plan_finished() && !self.busy) {
+            return None;
+        }
+        let (all, done) = (self.story.todos.len(), self.story.todos.iter().filter(|todo| todo.status == Status::Done).count());
+        let current = self.story.todos.iter().find(|todo| todo.status == Status::Doing).map_or("Plan", |todo| todo.doing.as_str());
+        let title = if done == all { "Plan finished".to_owned() } else { current.to_owned() };
+        let open = self.todos_open;
+        let head = self
+            .ink
+            .button("todos", format!("{title}, {done} of {all} done"))
+            .aria_expanded(open)
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(13.))
+            .py(px(7.))
+            .on_click(cx.listener(|chat, _, _, cx| {
+                chat.todos_open = !chat.todos_open;
+                cx.notify();
+            }))
+            .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(self.ink.ember).child(format!("{done}/{all}")))
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .child(icon(if open { "chevron" } else { "right" }, 14., self.ink.faint));
+        let mut tray = self.tray().child(head);
+        if open {
+            let ink = self.ink.clone();
+            let rows = div().flex().flex_col().gap(px(7.)).px(px(14.)).pt(px(2.)).pb(px(12.)).children(self.story.todos.iter().map(|todo| {
+                let (edge, color) = match todo.status {
+                    Status::Done => (ink.good, ink.faint),
+                    Status::Doing => (ink.ember, ink.text),
+                    Status::Waiting => (ink.faint, ink.soft),
+                };
+                let tick = div().mt(px(3.)).flex_none().size(px(17.)).rounded_full().border_2().border_color(edge).flex().items_center().justify_center();
+                let tick = if todo.status == Status::Done { tick.bg(ink.good).child(icon("check", 12., ink.page)) } else { tick };
+                div().flex().gap(px(10.)).text_color(color).child(tick).child(div().min_w_0().child(todo.text.clone()))
+            }));
+            tray = tray.child(self.scroller("todos-box", 220., rows));
+        }
+        Some(tray)
+    }
+
+    fn changes(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.facts.changed.is_empty() {
+            return None;
+        }
+        let (lift, text, soft, faint, open) = (self.ink.lift, self.ink.text, self.ink.soft, self.ink.faint, self.changes_open);
+        let small = |id: &'static str, label: &'static str, message: &'static str| {
+            self.ink.button(id, label).flex_none().px(px(10.)).py(px(3.)).rounded(px(8.)).text_color(soft).hover(move |style| style.bg(lift).text_color(text)).child(label).on_click(cx.listener(move |chat, _, _, cx| {
+                cx.stop_propagation();
+                chat.post(json!({ "type": message }), cx);
+            }))
+        };
+        let count = plural(self.facts.changed.len(), "file");
+        let head = div()
+            .flex()
+            .items_center()
+            .pl(px(4.))
+            .pr(px(6.))
+            .py(px(5.))
+            .child(
+                self.ink
+                    .button("changes", format!("{count} changed"))
+                    .aria_expanded(open)
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .px(px(8.))
+                    .py(px(2.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(icon(if open { "chevron" } else { "right" }, 14., faint))
+                    .child(div().min_w_0().truncate().child(format!("{count} changed")))
+                    .on_click(cx.listener(|chat, _, _, cx| {
+                        chat.changes_open = !chat.changes_open;
+                        cx.notify();
+                    })),
+            )
+            .child(small("undo-all", "Undo", "undoChanges"))
+            .child(small("review-all", "Review", "reviewAll"))
+            .child(small("keep-all", "Keep", "keepChanges").text_color(self.ink.ember).font_weight(FontWeight::SEMIBOLD));
+        let mut tray = self.tray().child(head);
+        if open {
+            let rows = div().flex().flex_col().px(px(6.)).pb(px(7.)).children(self.facts.changed.iter().enumerate().map(|(index, file)| {
+                let (review, undo) = (file.path.clone(), file.path.clone());
+                let folder = file.path.rsplit_once('/').map(|(folder, _)| folder.to_owned()).unwrap_or_default();
+                let note = match file.status.as_str() {
+                    "A" => "new",
+                    "D" => "deleted",
+                    _ => "",
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .pl(px(8.))
+                    .rounded(px(8.))
+                    .hover(move |style| style.bg(lift))
+                    .child(
+                        self.ink
+                            .button(("review", index), format!("Review {}", file.path))
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .py(px(3.))
+                            .tooltip(self.ink.tip(format!("Review {}", file.path)))
+                            .child(icon("file", 14., faint))
+                            .child(div().flex_none().max_w(relative(0.75)).truncate().child(base(&file.path).to_owned()))
+                            .child(div().min_w_0().truncate().text_size(px(14.)).text_color(faint).child(folder))
+                            .on_click(cx.listener(move |chat, _, _, cx| chat.post(json!({ "type": "reviewFile", "path": review }), cx))),
+                    )
+                    .child(div().flex_none().text_size(px(13.)).text_color(if note == "new" { self.ink.good } else { self.ink.bad }).child(note))
+                    .child(self.ink.round(("undo", index), "undo", 28., "Undo this file").on_click(cx.listener(move |chat, _, _, cx| chat.post(json!({ "type": "undoChanges", "path": undo }), cx))))
+            }));
+            tray = tray.child(self.scroller("changes-box", 200., rows));
+        }
+        Some(tray)
+    }
+
+    fn queue(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let line = self.ink.line;
+        (!self.facts.queued.is_empty()).then(|| {
+            self.tray().children(self.facts.queued.iter().enumerate().map(|(index, waiting)| {
+                let id = waiting.id.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .pl(px(13.))
+                    .pr(px(6.))
+                    .py(px(4.))
+                    .text_color(self.ink.soft)
+                    .when(index > 0, |row| row.border_t_1().border_color(line))
+                    .child(icon("clock", 14., self.ink.faint))
+                    .child(div().flex_1().min_w_0().truncate().child(waiting.text.lines().next().unwrap_or_default().to_owned()))
+                    .child(self.ink.round(("unqueue", index), "close", 28., "Remove this message").on_click(cx.listener(move |chat, _, _, cx| chat.post(json!({ "type": "unqueue", "id": id }), cx))))
+            }))
+        })
+    }
+
+    // ---- The start screen --------------------------------------------------------------------------------------------
+
+    fn session_row(&self, index: usize, session: &Session, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (raise, text, id) = (self.ink.raise, self.ink.text, session.id.clone());
+        self.ink
+            .button(("session", index), session.title.clone())
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .mx(px(-12.))
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(10.))
+            .text_color(self.ink.soft)
+            .hover(move |style| style.bg(raise).text_color(text))
+            .child(div().flex_1().min_w_0().truncate().child(session.title.clone()))
+            .child(div().flex_none().text_size(px(13.)).text_color(self.ink.faint).child(ago(session.updated)))
+            .on_click(cx.listener(move |chat, _, _, cx| chat.open_session(id.clone(), cx)))
+    }
+
+    fn welcome(&self, cx: &mut Context<Self>) -> Div {
+        let middle = self.tab;
+        let narrow = self.width.get() < px(430.);
+        let size = if self.tab { 46. } else if narrow { 28. } else { 33. };
+        let title = |words: &'static str| div().font(gpui::Font { weight: FontWeight::BOLD, ..gpui::font(DISPLAY) }).text_size(px(size)).line_height(relative(1.1)).child(words);
+        let words = |words: &'static str| div().max_w(px(460.)).text_color(self.ink.soft).child(words);
+        let command = |label: &'static str, name: &'static str| self.ink.primary("start", label).mt(px(6.)).px(px(22.)).py(px(10.)).rounded(px(12.)).child(label).on_click(cx.listener(move |chat, _, _, cx| chat.command(name, cx)));
+        let mut page = div().w_full().flex().flex_col().gap(px(14.)).when(middle, |page| page.items_center().text_center()).when(!middle, |page| page.items_start()).child(logo(Logo::Large));
+        if !self.facts.has_folder {
+            return page.child(title("Open a project to take off")).child(words("PiPilot builds in the folder you open. An empty one is fine.")).child(command("Open folder", "workbench.action.files.openFolder"));
+        }
+        if !self.facts.trusted {
+            return page
+                .child(title("Do you trust this folder?"))
+                .child(words("PiPilot runs code from your project to build and preview it. Continue if you made it or know who did."))
+                .child(command("Choose trust", "workbench.trust.manage"));
+        }
+        if let Some(url) = self.facts.sign_in_url.clone() {
+            let copy = url.clone();
+            let copied = self.was_copied("sign-in");
+            return page.child(title("Finish in your browser")).child(words("This page continues by itself once you have signed in.")).child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .mt(px(6.))
+                    .child(self.ink.primary("start", "Open again").px(px(22.)).py(px(10.)).child("Open again").on_click(cx.listener(move |chat, _, _, cx| chat.open_page(&url, cx))))
+                    .child(self.ink.quiet("copy-link", "Copy link").px(px(20.)).py(px(10.)).child(if copied { "Link copied" } else { "Copy link" }).on_click(cx.listener(move |chat, _, _, cx| chat.copy("sign-in".into(), copy.clone(), cx)))),
+            );
+        }
+        match self.facts.signed_in {
+            None => return page.child(div().text_color(self.ink.faint).child("Connecting")),
+            Some(false) => {
+                return page.child(title("Welcome aboard")).child(words("Sign in with your PiPilot account. Your plan and projects come with it, and new accounts are free.")).child(
+                    self.ink.primary("start", "Sign in").mt(px(6.)).px(px(22.)).py(px(10.)).rounded(px(12.)).child("Sign in").on_click(cx.listener(|chat, _, _, cx| chat.post(json!({ "type": "signIn" }), cx))),
+                );
+            }
+            Some(true) => {}
+        }
+        let starters = [("phone", "Open the preview and test it", TRY, Mode::Agent), ("search", "Explain this project", EXPLAIN, Mode::Agent), ("map", "Plan a feature", "", Mode::Plan)];
+        let (ember, raise, text) = (self.ink.ember, self.ink.raise, self.ink.text);
+        page = page.child(title("What are we building?")).child(div().flex().flex_wrap().gap(px(8.)).mt(px(6.)).when(middle, |row| row.justify_center()).children(starters.map(|(glyph, label, words, mode)| {
+            self.ink
+                .button(label, label)
+                .border_color(self.ink.edge)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .pl(px(12.))
+                .pr(px(15.))
+                .py(px(7.))
+                .rounded_full()
+                .text_color(self.ink.soft)
+                .hover(move |style| style.border_color(ember).bg(raise).text_color(text))
+                .child(icon(glyph, 16., ember))
+                .child(label)
+                .on_click(cx.listener(move |chat, _, _, cx| {
+                    chat.set_mode(mode, cx);
+                    chat.set_message(words.to_owned(), cx);
+                }))
+        })));
+        if self.facts.sessions.is_empty() {
+            return page;
+        }
+        page.child(
+            div()
+                .w_full()
+                .max_w(px(640.))
+                .mt(px(20.))
+                .text_left()
+                .child(div().mb(px(4.)).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(self.ink.faint).child("Pick up where you left off"))
+                .children(self.facts.sessions.iter().take(if self.tab { 4 } else { 3 }).enumerate().map(|(index, session)| self.session_row(index, session, cx))),
+        )
+    }
+
+    fn header(&self, cx: &mut Context<Self>) -> Div {
+        let title = if self.story.has_turns() { self.facts.title.clone().or(self.story.last_prompt.as_ref().map(|prompt| prompt.text.clone())).unwrap_or_else(|| "Chat".into()) } else { "New chat".into() };
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .pl(px(20.))
+            .pr(px(14.))
+            .py(px(8.))
+            .border_b_1()
+            .border_color(self.ink.line)
+            .child(logo(Logo::Small).mr(px(8.)))
+            .child(div().flex_1().min_w_0().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title.lines().next().unwrap_or_default().to_owned()))
+            .child(self.ink.round("new-chat", "plus", 32., "New chat").on_click(cx.listener(|chat, _, _, cx| chat.command("pipilot.newChat", cx))))
+            .child(self.ink.round("history", "clock", 32., "Chat history").on_click(cx.listener(|chat, _, _, cx| {
+                chat.post(json!({ "type": "sessions" }), cx);
+                chat.show_history(cx);
+            })))
+            .child(self.ink.round("to-side", "side", 32., "Move to the side panel").on_click(cx.listener(|chat, _, _, cx| chat.command("pipilot.openInSide", cx))))
+    }
+
+    fn drawer(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let found = self.found_sessions();
+        let mut rows = div().flex().flex_col().px(px(12.));
+        for (index, session) in found.iter().enumerate() {
+            rows = rows.child(self.session_row(index + 1000, session, cx));
+        }
+        let none = found.is_empty().then(|| if self.facts.sessions.is_empty() { "Your chats will be kept here." } else { "No chat has this in its title." });
+        let field = self.draw_field(FieldId::Search, "Search chats".into(), 60., window, cx);
+        let faint = self.ink.faint;
+        let search = self.input_box(self.search.focus.is_focused(window)).flex_none().rounded(px(12.)).py(px(9.)).child(field);
+        let handle = self.scrolls.entry("history".into()).or_default().clone();
+        div()
+            .id("chat-history")
+            .role(gpui::Role::Dialog)
+            .aria_label("Chat history")
+            .occlude()
+            .absolute()
+            .inset_0()
+            .bg(self.ink.page)
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(MEASURE))
+                    .h_full()
+                    .px(px(20.))
+                    .pt(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_between()
+                            .child(div().font(gpui::Font { weight: FontWeight::BOLD, ..gpui::font(DISPLAY) }).text_size(px(22.)).child("Chats in this project"))
+                            .child(self.ink.round("close-history", "close", 32., "Close").on_click(cx.listener(|chat, _, _, cx| chat.close_history(cx)))),
+                    )
+                    .child(search)
+                    .children(none.map(|none| div().px(px(2.)).text_color(faint).child(none)))
+                    .child(div().id("history-rows").flex_1().min_h_0().overflow_y_scroll().track_scroll(&handle).child(rows)),
+            )
+            .into_any_element()
+    }
+
+    /// The bar of the conversation, which a drag moves.
+    fn list_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (list, color, chat, dragged) = (self.list.clone(), self.ink.edge, cx.entity(), self.list_drag);
+        gpui::canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+            move |bounds, hitbox, window, _| {
+                let most = list.max_offset_for_scrollbar().y;
+                if most <= px(1.) {
+                    return;
+                }
+                let length = bounds.size.height;
+                let thumb = (length * (length / (length + most))).max(px(32.));
+                let top = (length - thumb) * (-list.scroll_px_offset_for_scrollbar().y / most).clamp(0., 1.);
+                let rect = gpui::Bounds::new(gpui::point(bounds.right() - px(8.), bounds.top() + top), gpui::size(px(5.), thumb));
+                window.paint_quad(gpui::fill(rect, color).corner_radii(px(3.)));
+                let scroll = move |list: &gpui::ListState, grip: gpui::Pixels, y: gpui::Pixels| {
+                    let part = ((y - bounds.top() - grip) / (length - thumb).max(px(1.))).clamp(0., 1.);
+                    list.set_offset_from_scrollbar(gpui::point(px(0.), -most * part));
+                };
+                let (press, pressed) = (chat.clone(), list.clone());
+                window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
+                    if phase != gpui::DispatchPhase::Capture || event.button != MouseButton::Left || !hitbox.is_hovered(window) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let within = event.position.y - rect.top();
+                    let grip = if within >= px(0.) && within <= thumb { within } else { thumb / 2. };
+                    pressed.scrollbar_drag_started();
+                    scroll(&pressed, grip, event.position.y);
+                    press.update(cx, |chat, cx| {
+                        chat.list_drag = Some(grip);
+                        cx.notify();
+                    });
+                });
+                let Some(grip) = dragged else { return };
+                let (moving, moved) = (chat.clone(), list.clone());
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        scroll(&moved, grip, event.position.y);
+                        moving.update(cx, |_, cx| cx.notify());
+                    }
+                });
+                window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        list.scrollbar_drag_ended();
+                        chat.update(cx, |chat, cx| {
+                            chat.list_drag = None;
+                            cx.notify();
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(px(12.))
+    }
+
+    fn dock(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let mut stack = div().flex().flex_col().gap(px(8.));
+        let above = [self.asks(window, cx), self.todos(cx), self.changes(cx), self.queue(cx)];
+        let any = above.iter().any(Option::is_some);
+        for part in above.into_iter().flatten() {
+            stack = stack.child(part);
+        }
+        let latest = (self.story.has_turns() && !self.list.is_following_tail() && self.list.is_scrolled_to_end() != Some(true)).then(|| {
+            div().absolute().top(px(-46.)).left_0().right_0().flex().justify_center().child(
+                self.ink.round("latest", "chevron", 34., "Go to the latest message").bg(self.ink.menu).border_color(self.ink.edge).shadow(self.ink.shadow()).on_click(cx.listener(|chat, _, _, cx| {
+                    chat.list.set_follow_mode(gpui::FollowMode::Tail);
+                    cx.notify();
+                })),
+            )
+        });
+        let composer = self.composer(window, cx);
+        div().relative().flex_none().w_full().flex().justify_center().children(latest).child(div().w_full().max_w(px(MEASURE)).min_w_0().px(px(14.)).pb(px(8.)).when(any, |dock| dock.child(stack.mb(px(8.)))).child(composer).child(self.foot(cx)))
+    }
+}
+
+impl Render for Chat {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_soon) {
+            let focus = if self.history { self.search.focus.clone() } else { self.message.focus.clone() };
+            // Only from within the chat: a message must not take the keyboard from an editor.
+            if self.tab || self.focus.contains_focused(window, cx) || window.focused(cx).is_none() {
+                window.focus(&focus, cx);
+            }
+        }
+        self.blink(window, cx);
+        self.selection.hide_all();
+        let ready = self.ready();
+        let started = self.story.has_turns();
+        let side = if self.width.get() < px(430.) { 15. } else { 20. };
+        let (page, text): (gpui::Rgba, gpui::Rgba) = (self.ink.page, self.ink.text);
+        let middle = self.tab && ready && !started;
+        let log = if started {
+            let rows = list(self.list.clone(), cx.processor(Self::item)).size_full();
+            div()
+                .id("conversation")
+                .role(gpui::Role::Log)
+                .aria_label("Conversation")
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .on_mouse_down(MouseButton::Left, cx.listener(|chat, event, window, cx| {
+                    window.focus(&chat.focus.clone(), cx);
+                    chat.selection.press(event);
+                    cx.notify();
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(|chat, event: &gpui::MouseUpEvent, _, cx| {
+                    if let Some(target) = chat.selection.release(event.position) {
+                        chat.open_target(&target, cx);
+                    }
+                    cx.notify();
+                }))
+                .child(rows)
+                .child(self.list_bar(cx))
+                .into_any_element()
+        } else {
+            let start = div().w_full().max_w(px(MEASURE)).px(px(side)).py(px(22.)).child(self.welcome(cx));
+            let handle = self.scrolls.entry("start".into()).or_default().clone();
+            div()
+                .id("start-screen")
+                .when(!middle, |log| log.flex_1())
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&handle)
+                .child(div().w_full().when(!middle, |page| page.min_h_full()).flex().items_center().justify_center().child(start))
+                .into_any_element()
+        };
+        let dawn = self.dawn();
+        let dock = ready.then(|| self.dock(window, cx));
+        let stage = div().relative().flex_1().min_h_0().flex().flex_col().overflow_hidden().when(middle, |stage| stage.justify_center()).children(dawn).child(log).children(dock);
+        let width = self.width.clone();
+        let view = cx.entity_id();
+        div()
+            .id("pipilot-chat")
+            .debug_selector(|| "pipilot-chat".into())
+            .track_focus(&self.focus)
+            .key_context("PiPilotChat")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(page)
+            .text_color(text)
+            .font(self.ink.sans(FontWeight::NORMAL))
+            .text_size(px(self.text_size()))
+            .line_height(relative(1.6))
+            .on_key_down(cx.listener(|chat, event: &gpui::KeyDownEvent, _, cx| {
+                if chat.key(&event.keystroke, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_drop(cx.listener(|chat, paths: &ExternalPaths, _, cx| {
+                chat.take_paths(paths.paths(), cx);
+            }))
+            .child(
+                gpui::canvas(
+                    move |bounds, _, cx| {
+                        if width.replace(bounds.size.width) != bounds.size.width {
+                            cx.defer(move |cx| cx.notify(view));
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .children(self.tab.then(|| self.header(cx)))
+            .child(stage)
+            .child(self.selection_drag(cx))
+            .children(self.history.then(|| self.drawer(window, cx)))
+    }
+}

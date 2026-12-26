@@ -191,7 +191,7 @@ impl Workbench {
                     .or_else(|| workbench.custom_text_editor_undo(id, command, window, cx))
                     .or_else(|| workbench.notebook_undo(id, window, cx))
                     .unwrap_or_else(|| {
-                        workbench.run_in_webview(if id == "editor.action.selectAll" { "selectAll" } else { id }, &[]);
+                        workbench.run_in_webview(if id == "editor.action.selectAll" { "selectAll" } else { id }, &[], window, cx);
                         Outcome::done()
                     }),
             });
@@ -378,13 +378,13 @@ impl Workbench {
         self.commands.register("cursorUndo", |workbench, _, _, cx| workbench.run_cursor_undo(false, cx));
         self.commands.register("cursorRedo", |workbench, _, _, cx| workbench.run_cursor_undo(true, cx));
         self.commands.register("editor.action.clipboardCopyAction", |workbench, args, window, cx| {
-            if workbench.run_in_webview("copy", &args) {
+            if workbench.run_in_webview("copy", &args, window, cx) {
                 return Outcome::done();
             }
             workbench.copy_to_clipboard(false, window, cx)
         });
         self.commands.register("editor.action.clipboardCutAction", |workbench, args, window, cx| {
-            if workbench.run_in_webview("cut", &args) {
+            if workbench.run_in_webview("cut", &args, window, cx) {
                 return Outcome::done();
             }
             workbench.copy_to_clipboard(true, window, cx)
@@ -476,7 +476,7 @@ impl Workbench {
             Outcome::done()
         });
         self.commands.register("editor.action.clipboardPasteAction", |workbench, args, window, cx| {
-            if workbench.run_in_webview("paste", &args) {
+            if workbench.run_in_webview("paste", &args, window, cx) {
                 return Outcome::done();
             }
             if !workbench.editor_focus.is_focused(window) {

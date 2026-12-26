@@ -249,6 +249,7 @@ mod comment_thread_widget;
 pub mod comments;
 mod comments_view;
 mod color_picker;
+mod chat;
 mod computer_use;
 mod standalone_color_picker;
 mod inlay_hints;
