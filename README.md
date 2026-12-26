@@ -7,6 +7,7 @@ Build apps by describing them, and edit every line yourself when you want to. Pi
 - **An IDE you change by asking.** PiPilot can use your installed extensions, find and install new ones, change settings, themes and shortcuts, rename and format with the language servers, and build a small extension of your own. It asks before each change, and it cannot loosen its own limits.
 - **Everything one click away.** Browser, phone preview, terminal and chat sit at the top right of the window (`Ctrl+Alt` with `B`, `M`, `T` or `C`).
 - **Previews in the editor.** iPhone, Android, Windows, macOS, Linux and the browser. Phone and desktop previews run through [Shipvo](https://shipvo.dev).
+- **A real browser inside.** Any website opens in an editor tab, in your system's own web engine, with history, bookmarks, phone and tablet sizes, find, zoom, a console and developer tools. Point at anything on a page to talk about it with PiPilot, or let PiPilot use the page itself. It asks you before it uses a site that is not your own app.
 - **One account.** Sign in with the PiPilot account you already have. The same plan and daily prompts apply here, on the web and on WhatsApp.
 - **A real editor.** Language support, debugging, Git, terminals, search, settings, keyboard shortcuts and extensions from Open VSX, drawn natively in Rust instead of in a browser window.
 

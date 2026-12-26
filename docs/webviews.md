@@ -78,6 +78,19 @@ Three more rules sit outside `serve`:
 - Cut, Copy, Paste, Select All, Undo and Redo on WebKit run the view's own editing actions (`Webview::edit_command`). The host page's `execCommand` would need a clipboard setting that every page in the webview would get. They run in the webview whose context menu ran them, else in the one that has the keyboard (`run_in_webview`, upstream's `overrideCommandForWebview`): index.html prevents their keys but Select All's in the page and forwards them as `did-keydown`, and WebKit leaves Cmd+A to the app, so without that the keys do nothing in a webview. Undo and Redo reach it after the editor, the explorer, a custom editor and a notebook decline them, as upstream's priorities order them; a webview panel that is not a custom editor declines them in `custom_text_editor_undo`. WKWebView does not answer `undo:` and `redo:` (sending them throws), so the port runs its `undoManager`.
 - GTK on Wayland has a connection of its own that never has the keyboard, so the compositor neither offers it the selection nor takes its own: WebKit's Copy and Paste reached only GTK's clipboard inside the process. GPUI's clipboard goes into GTK's before each paste, and what the page copies there goes to GPUI's (`app/src/webview/linux/clipboard.rs`). On X11 GTK's clipboard is the X selection and none of this runs. On GNOME's Wayland GTK runs on Xwayland instead when it can (`app/src/webview/linux.rs::gdk_backends`), as Mutter cancels the contents GTK is given.
 
+## Websites: the browser tab
+
+The browser tab is two views. An extension webview draws its toolbar and own pages (`extensions/builtin/pipilot/media/browser.js`), and `app/src/webview/site.rs::SitePage` is the website: a top-level page of the same engine, so a site that refuses frames opens. The website is placed over the room the toolbar leaves (`"op": "place"`), and `app/src/workbench/webview_panels.rs::webview_body` draws it after the toolbar.
+
+- The toolbar talks to its website through messages that start with `{"site":true,`. They stop in `run_site_request` and never reach the extension host. Only the panel of view type `pipilot.browser` of the `pipilot.pipilot` extension gets a website.
+- What the website reports comes back on the `site` channel (`Site::emit`) and is passed to the toolbar as a message.
+- Each platform makes the page in its own file, `app/src/webview/{linux,macos,windows}/site.rs`, with `site`, `go`, `back`, `forward`, `reload`, `stop`, `set_page_zoom`, `set_user_agent`, `evaluate_for` and `picture`.
+- A website has no host page to hand the workbench's shortcuts back. On Linux `site::leaves_key` says which keys the workbench takes from it.
+
+**Invariant:** a website is not trusted. It has no bridge, no resource handler, no registered scheme and no loosened mixed content rule, and its profile (`<user data>/Browser`, WebKit's default store on macOS) is not shared with extension webviews. It can send console text only: `Site::console` takes a level from a fixed list and a string, and the toolbar shows it as text. The toolbar's scripts run in an isolated world, except on Windows, where WebView2 has none.
+
+**Invariant:** PiPilot reads and uses pages of this computer freely, and any other site only after the person allowed it (`extensions/builtin/pipilot/browser.js::use`, `port/tools/package/browser.test.ts`).
+
 ## Lifetime
 
 A panel outlives its webview. `WebviewPanel` holds the HTML, options and state; `WebviewPanel.webview` is an `Option`.

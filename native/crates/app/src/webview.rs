@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use crate::keybindings::{OS, Os};
 use crate::theme::{Theme, ThemeKind};
 
+pub mod site;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

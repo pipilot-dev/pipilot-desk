@@ -22,6 +22,7 @@ use crate::commands::Outcome;
 use crate::editor::{OpenEditor, TextDocument};
 use crate::host_sync::WebviewTab;
 use crate::theme::ThemeKind;
+use crate::webview::site::{SITE_CHANNEL, SitePage};
 use crate::webview::{self, Webview, WebviewEvent};
 
 /// `Schemas.webviewPanel`.
@@ -33,6 +34,11 @@ pub(super) const SIDE_GROUP: i64 = -2;
 pub(super) const WEBVIEW_INPUT: &str = "workbench.editors.webviewInput";
 /// mainThreadWebviewPanels.ts `WebviewViewTypeTransformer`: the editor's view type is the extension's with this prefix.
 const VIEW_TYPE_PREFIX: &str = "mainThreadWebview-";
+/// PiPilot's browser tab (extensions/builtin/pipilot/preview.js).
+const BROWSER_VIEW_TYPE: &str = "pipilot.browser";
+const BROWSER_EXTENSION: &str = "pipilot.pipilot";
+/// How the toolbar's requests for its website start: they stop here and never reach the extension host.
+const SITE_REQUEST: &str = "{\"site\":true,";
 
 #[derive(Default)]
 pub struct WebviewPanels {
@@ -80,6 +86,8 @@ pub(super) struct WebviewPanel {
     icon: Option<(PathBuf, PathBuf)>,
     /// Created when the editor first shows; released while hidden unless `retainContextWhenHidden`.
     pub(super) webview: Option<Webview>,
+    /// The website of a browser tab, over the toolbar `webview` draws (`webview::site`).
+    site: Option<SitePage>,
     /// overlayWebview.ts `_firstLoadPendingMessages`: the messages posted before the first webview was made.
     pub(super) first_load_messages: Option<Vec<Value>>,
     pub(super) custom: Option<CustomEditor>,
@@ -306,6 +314,9 @@ impl Workbench {
         for webview in self.webview_panels.panels.iter_mut().filter(|panel| panel.covers(shown)).filter_map(|panel| panel.webview.as_mut()) {
             claimed &= webview.reattach(window, cx);
         }
+        for site in self.webview_panels.panels.iter_mut().filter(|panel| panel.covers(shown)).filter_map(|panel| panel.site.as_mut()) {
+            claimed &= site.reattach(window, cx);
+        }
         claimed
     }
 
@@ -343,6 +354,7 @@ impl Workbench {
             )
             // WebKit can hand an unhandled key directly to GPUI instead of forwarding did-keydown.
             .children(element.map(|element| div().key_context("Webview").absolute().top_0().left_0().size_full().child(element)))
+            .children(panel.filter(|panel| !panel.covered).and_then(|panel| panel.site.as_ref()).filter(|site| site.is_shown()).map(SitePage::element))
     }
 
     /// Native views draw over GPUI's layer: a quick input, menu or dialog on top of a webview would be hidden.
@@ -386,6 +398,11 @@ impl Workbench {
                 (Some(webview), true) if gpui_focused => webview.release_keyboard(),
                 (Some(webview), false) if panel.retain_context_when_hidden => webview.hide(),
                 (Some(_), false) => panel.webview = None,
+                _ => {}
+            }
+            match &panel.site {
+                Some(site) if !shown || panel.covered => site.hide(),
+                Some(site) if gpui_focused && !panel.has_element() => site.release_keyboard(),
                 _ => {}
             }
         }
@@ -578,6 +595,26 @@ impl Workbench {
         sender
     }
 
+    /// A request of the browser tab's toolbar for the website below it.
+    fn run_site_request(&mut self, handle: &str, request: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        // The toolbar's own fields want the keyboard back from the website.
+        if request["op"] == "bar" {
+            return self.focus_webview_panel(handle, window, cx);
+        }
+        let profile = super::command_line::USER_DATA.get().map(|folder| folder.join("Browser"));
+        let events = self.webview_events(window, cx);
+        let Some(panel) = self.webview_panel_mut(handle) else { return };
+        if panel.site.is_none() && request["op"] == "start" && webview::supported() && let Some(profile) = profile {
+            panel.site = Some(SitePage::new(window, cx, handle, profile, events));
+        }
+        if let Some(site) = &panel.site {
+            site.run(request);
+        }
+        if matches!(request["op"].as_str(), Some("start" | "place")) {
+            cx.notify();
+        }
+    }
+
     /// webviewElement.ts `on(...)` handlers, with mainThreadWebviews.ts forwarding to the extension host.
     pub(super) fn handle_webview_event(&mut self, event: WebviewEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(read) = event.read {
@@ -617,6 +654,19 @@ impl Workbench {
             "onmessage" if panel.media.is_some() => {
                 let message = data["message"].as_str().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
                 self.handle_media_preview_message(&event.id, &message, window, cx);
+            }
+            "onmessage" if panel.is_browser() && data["message"].as_str().is_some_and(|text| text.starts_with(SITE_REQUEST)) => {
+                let request = data["message"].as_str().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
+                self.run_site_request(&event.id, &request, window, cx);
+            }
+            SITE_CHANNEL if panel.site.is_some() => {
+                if data["type"] == "focus" {
+                    let site = panel.site.as_ref().expect("checked above");
+                    site.take_keyboard(window, cx);
+                }
+                if let Some(webview) = &mut panel.webview {
+                    webview.send("message", json!({ "message": data.to_string(), "buffers": [] }));
+                }
             }
             "onmessage" => {
                 // serializeWebviewMessage ran in the host page's bridge: JSON text, the ArrayBuffers as base64.
@@ -949,6 +999,10 @@ impl Workbench {
             let Some(handle) = self.webview_panels.context_menu_panel.clone() else { return false };
             self.webview_panel_mut(&handle).and_then(|panel| panel.webview.as_mut())
         } else {
+            if let Some(site) = self.webview_panels.panels.iter().filter_map(|panel| panel.site.as_ref()).find(|site| site.has_keyboard()) {
+                site.edit_command(command);
+                return true;
+            }
             let panels = self.webview_panels.panels.iter_mut().filter_map(|panel| panel.webview.as_mut());
             let insets = self.webview_panels.insets.iter_mut().filter_map(|inset| inset.webview.as_mut());
             panels.chain(insets).chain(self.notebook_views.webviews_mut()).find(|webview| webview.has_keyboard())
@@ -1002,6 +1056,7 @@ impl WebviewPanel {
             state: Value::Null,
             icon: None,
             webview: None,
+            site: None,
             first_load_messages: Some(Vec::new()),
             custom,
             editor: None,
@@ -1016,6 +1071,11 @@ impl WebviewPanel {
             revive: false,
             unavailable: false,
         }
+    }
+
+    /// PiPilot's browser tab: the only panel that gets a website of its own.
+    fn is_browser(&self) -> bool {
+        self.view_type == BROWSER_VIEW_TYPE && self.extension_id.eq_ignore_ascii_case(BROWSER_EXTENSION)
     }
 
     /// A panel an extension made, not a built-in page (media preview, Images Preview).
@@ -1370,6 +1430,30 @@ mod tests {
             workbench.handle_webview_event(WebviewEvent { id: "h1".into(), channel: "did-focus".into(), data: Value::Null, read: None }, window, cx);
             assert!(workbench.context_menu.is_some() && window.focused(cx).is_some(), "the right click's late did-focus leaves the focus in the menu");
         });
+    }
+
+    #[gpui::test]
+    fn only_the_browser_tab_of_pipilot_gets_a_website(cx: &mut gpui::TestAppContext) {
+        let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+        let themes = exthost::scan::scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+        let theme = crate::theme::load_theme(&[themes], "Dark Modern").unwrap();
+        let (requests, received) = std::sync::mpsc::channel();
+        let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, crate::languages::Languages::new(&[]), crate::default_settings(), crate::host_sync::HostSync::new(requests), cx));
+        let mut reaches_the_host = |handle: &str, extension: &str, view_type: &str, text: &str| {
+            workbench.update_in(cx, |workbench, window, cx| {
+                let init = json!({ "title": "Tab", "panelOptions": {}, "webviewOptions": {} });
+                drop(workbench.handle_webview_request("$createWebviewPanel", &[json!({ "id": extension }), json!(handle), json!(view_type), init, json!({ "viewColumn": 0 })], window, cx));
+                while received.try_recv().is_ok() {}
+                workbench.handle_webview_event(WebviewEvent { id: handle.into(), channel: "onmessage".into(), data: json!({ "message": text, "buffers": [] }), read: None }, window, cx);
+                assert!(workbench.webview_panel_mut(handle).unwrap().site.is_none(), "no native view in a test");
+            });
+            std::iter::from_fn(|| received.try_recv().ok()).count() > 0
+        };
+        let start = r#"{"site":true,"op":"start"}"#;
+        assert!(!reaches_the_host("h1", "pipilot.pipilot", "pipilot.browser", start));
+        assert!(reaches_the_host("h2", "pipilot.pipilot", "pipilot.browser", r#"{"type":"go","address":"a.b"}"#));
+        assert!(reaches_the_host("h3", "other.extension", "pipilot.browser", start), "another extension's message is its own");
+        assert!(reaches_the_host("h4", "pipilot.pipilot", "pipilot.chat", start));
     }
 
     #[gpui::test]

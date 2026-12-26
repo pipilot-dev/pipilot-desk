@@ -27,6 +27,8 @@ use super::{BRIDGE_SCRIPT, HOST_SCHEME, HTTP_LOOPBACK_ONLY_RULES, MESSAGE_HANDLE
 /// selection path (RenderThemeAdwaita keeps `blendWithWhite`), so Linux does not take it.
 const INPUT_COLOR_SCHEME_SCRIPT: &str = include_str!("input_color_scheme.js");
 
+mod site;
+
 /// The native view of a webview, which `place` shows.
 pub type View = Retained<WKWebView>;
 
@@ -38,6 +40,8 @@ pub(super) struct Native {
     /// The window the element shows in. An element only resolves in the window that made it, so the element is
     /// remade (`Native::reattach`) when the webview's editor body is drawn in another.
     window: Option<gpui::AnyWindowHandle>,
+    /// A website's delegate and observer, which WebKit does not retain (`site`).
+    watcher: Option<Retained<site::Watcher>>,
 }
 
 /// WebKit needs AppKit's main thread, which unit tests do not run on.
@@ -50,24 +54,28 @@ impl Native {
         let view = web_view(resources, url);
         view.setHidden(true);
         gpui_view(window).addSubview(&view);
-        Native { view, element: None, window: None }
+        Native { view, element: None, window: None, watcher: None }
     }
 
     /// A webview GPUI draws as an element of the window's content, where elements painted after it cover it and the
     /// cursor is the page's while the pointer is over it. A child view of GPUI's view, as `new` makes, shows GPUI's
     /// arrow there: GPUI's cursor rect covers the whole window.
     pub(super) fn element(window: &mut Window, cx: &mut App, resources: Rc<Resources>, url: String) -> Self {
-        let view = web_view(resources, url);
+        Self::show(window, cx, web_view(resources, url), None)
+    }
+
+    /// `view` as an element of the window's content; `watcher` is a website's.
+    fn show(window: &mut Window, cx: &mut App, view: View, watcher: Option<Retained<site::Watcher>>) -> Self {
         let handle = Window::window_handle(window);
         // SAFETY: `view` is a live WKWebView, an NSView, made above and in no view hierarchy. GPUI retains it until the
         // last clone of the element drops; this file leaves its frame, hidden state and superview to GPUI then (`hide`,
         // `release_keyboard`, `Drop`).
         match unsafe { NativeView::new(NonNull::from(&*view).cast(), window, cx) } {
-            Ok(element) => Native { view, element: Some(element), window: Some(handle) },
+            Ok(element) => Native { view, element: Some(element), window: Some(handle), watcher },
             Err(_) => {
                 view.setHidden(true);
                 gpui_view(window).addSubview(&view);
-                Native { view, element: None, window: None }
+                Native { view, element: None, window: None, watcher }
             }
         }
     }
@@ -289,6 +297,9 @@ fn set_inspectable(view: &NSObject) {
 
 impl Drop for Native {
     fn drop(&mut self) {
+        if let Some(watcher) = &self.watcher {
+            watcher.stop(&self.view);
+        }
         // SAFETY: the view is alive in its own drop, on the main thread.
         let content = unsafe { self.view.configuration().userContentController() };
         // SAFETY: removing a handler name is valid whether or not it is still registered.

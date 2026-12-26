@@ -13,6 +13,7 @@ const preview = require('./preview.js');
 exports.activate = context => {
 	const output = vscode.window.createOutputChannel('PiPilot');
 	preview.setOutput(output);
+	const browser = preview.setUp(context, async ({ text, picture }) => { await showChat(); post(picture ? { type: 'image', url: picture } : { type: 'quote', text }); });
 	const root = vscode.workspace.workspaceFolders?.find(folder => folder.uri.scheme === 'file')?.uri.fsPath;
 	// Not for a home or root folder: recording those would read the whole disk.
 	const changes = root && root !== os.homedir() && path.dirname(root) !== root ? new Changes(root, context.globalStorageUri.fsPath) : undefined;
@@ -107,6 +108,7 @@ exports.activate = context => {
 			send({ type: 'answer', id: message.id, value });
 			return;
 		}
+		if (message.type === 'browser') { send({ type: 'answer', id: message.id, value: await browser.use(root, message.request) }); return; }
 		if (message.type === 'ide') { send({ type: 'answer', id: message.id, value: await ide(context, root, message.kind, message.input) }); return; }
 		if (message.type === 'inlineEdit') { inlineEdits.get(message.id)?.(message); inlineEdits.delete(message.id); return; }
 		if (message.type === 'busy') {
@@ -242,7 +244,9 @@ exports.activate = context => {
 		vscode.commands.registerCommand('pipilot.signIn', () => send({ type: 'signIn' })),
 		vscode.commands.registerCommand('pipilot.signOut', () => { send({ type: 'signOut' }); chat.reset(); }),
 		// The buttons at the top right of the window.
-		vscode.commands.registerCommand('pipilot.browser', () => preview.openBrowser(root).catch(error => output.appendLine(error.message))),
+		vscode.commands.registerCommand('pipilot.browser', () => browser.open(root).catch(error => output.appendLine(error.message))),
+		vscode.commands.registerCommand('pipilot.browser.newTab', browser.newTab),
+		...['address', 'reload', 'find', 'back', 'forward', 'in', 'out', 'actual', 'tools', 'console'].map(name => vscode.commands.registerCommand(`pipilot.browser.${name}`, () => browser.command(name))),
 		vscode.commands.registerCommand('pipilot.phone', () => {
 			if (root && !vscode.workspace.isTrusted) { vscode.commands.executeCommand('workbench.trust.manage'); return; }
 			preview.openPhone(root).catch(error => output.appendLine(error.message));
