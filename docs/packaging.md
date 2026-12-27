@@ -87,6 +87,8 @@ After a successful Windows x64 run, GitHub Actions commits the installer to the 
 
 **Trap:** the login keychain stays locked in an ssh session, so codesign with a Developer ID fails there with `errSecInternalComponent`. `inGuiSession` in `port/tools/macos/package-app` writes the commands to a `.command` file that Terminal opens in the GUI session and waits for its exit code. A build machine with no user logged in at the screen cannot sign with a Developer ID.
 
+Without the Apple secrets `release.yml` signs the staged apps ad hoc (`STAGED=1`), makes the disk images and writes no Mac feed. [`port/release-notes.md`](../port/release-notes.md) tells people how to allow such an app.
+
 **Trap:** an ad-hoc signed app can be packaged and started, but it can never update: `app/src/update/install.rs::verify_signature` refuses when the installed bundle has no Team ID. A test of the update path needs a Developer ID.
 
 ## Update check and apply

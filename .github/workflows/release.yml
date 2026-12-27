@@ -92,8 +92,8 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  # Signs with PiPilot's own Developer ID (environment `macos-signing`). Without the secrets it is skipped with a
-  # warning and the release has no Mac download: macOS refuses unsigned apps and could not verify their updates.
+  # Signs with PiPilot's own Developer ID (environment `macos-signing`). Without the secrets the apps are signed ad hoc:
+  # people have to allow them once in System Settings, and they never update themselves, so they get no feed.
   macos-sign:
     needs: macos
     runs-on: macos-26
@@ -102,16 +102,29 @@ jobs:
     env:
       SIGNED: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 != '' }}
     steps:
-      - if: env.SIGNED != 'true'
-        run: echo "::warning::No Apple certificate in the macos-signing environment. This release has no Mac download."
-      - if: env.SIGNED == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - if: env.SIGNED == 'true'
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with: { bun-version: 1.4.5, no-cache: true }
-      - if: env.SIGNED == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: { pattern: unsigned-darwin-*, path: inputs }
+      - name: Sign ad hoc, build disk images
+        if: env.SIGNED != 'true'
+        run: |
+          echo "::warning::No Apple certificate in the macos-signing environment. The Mac apps are not notarized."
+          command -v uvx >/dev/null || brew install uv
+          for arch in arm64 x64; do
+            mkdir -p "release/$arch"
+            ditto -x -k "inputs/unsigned-darwin-$arch/PiPilot.app.zip" "release/$arch"
+            # Not notarized, so Gatekeeper's own check (spctl) always refuses it: the signature is what must hold.
+            ARCH=$arch OUT="$PWD/release/$arch/PiPilot.app" STAGED=1 DMG=1 port/tools/macos/package-app || true
+            codesign --verify --deep --strict "release/$arch/PiPilot.app"
+            hdiutil verify -quiet release/$arch/PiPilot-*-darwin-$arch.dmg
+            rm release/$arch/PiPilot-*-darwin-$arch.zip # only updates use it
+          done
+      - name: The app for this machine starts
+        if: env.SIGNED != 'true'
+        run: |
+          "release/arm64/PiPilot.app/Contents/MacOS/pipilot-ide" --version
       - name: Sign, notarize, verify, build disk images
         if: env.SIGNED == 'true'
         run: |
@@ -124,8 +137,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-      - if: env.SIGNED == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: darwin
           compression-level: 0
@@ -169,6 +181,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: { path: in }
       - name: Draft release with packages, feeds and checksums
@@ -186,4 +199,4 @@ jobs:
             echo "$(jq -r .sha256hash "$feed")  $file" | sha256sum -c -
           done
           sha256sum ./* > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "PiPilot IDE ${GITHUB_REF_NAME#v}" --generate-notes ./*
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "PiPilot IDE ${GITHUB_REF_NAME#v}" --notes-file ../port/release-notes.md ./*
