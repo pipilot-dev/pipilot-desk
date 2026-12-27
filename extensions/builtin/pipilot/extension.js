@@ -148,7 +148,7 @@ exports.activate = context => {
 		}
 		if (message.type === 'freeTurn') {
 			freeTurn = message.id;
-			if (message.first && !message.again) post({ type: 'notice', text: 'Your request is in Duck.ai’s message box, with your project’s details. Press Enter there to send it. PiPilot does the work and prepares each next message.' });
+			if (message.first && !message.again) post({ type: 'notice', text: 'Your request is in Duck.ai’s message box, with your project’s details. PiPilot does the work and prepares each next message.' });
 			const { attach, attached } = freeFiles;
 			freeFiles = { attach: [], attached: [] };
 			attach.push(...message.images.map(({ type, data }, index) => ({ name: `picture-${index + 1}.${type.split('/')[1]}`, type, data })));
