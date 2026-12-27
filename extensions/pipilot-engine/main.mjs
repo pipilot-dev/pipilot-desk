@@ -474,6 +474,16 @@ const handlers = {
 		try { await login(); } catch (error) { failed = error.message; }
 		await account(failed);
 	},
+	// For PiPilot's website in the IDE's browser: a code that signs it in once.
+	siteCode: async ({ id }) => {
+		let code;
+		try {
+			const { access_token } = await currentSession();
+			const response = await fetch(`${API_ROOT}/api/cloud/idesignin`, { method: 'POST', headers: { Authorization: `Bearer ${access_token}` }, signal: AbortSignal.timeout(20_000) });
+			if (response.ok) code = (await response.json()).code;
+		} catch {}
+		send({ type: 'siteCode', id, code: typeof code === 'string' ? code : undefined });
+	},
 	signOut: async () => { handlers.newChat(); await clear(); await account(); },
 };
 

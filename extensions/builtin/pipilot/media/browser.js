@@ -197,6 +197,19 @@
 		// The page may not read another site's picture; the extension can fetch it.
 		if (value?.data) host.postMessage({ type, data: value.data }); else if (/^https:/.test(src)) host.postMessage({ type, src }); else tell('This picture could not be read.');
 	}
+	/** PiPilot's website, opened with nobody signed in, is signed in as the person in the chat. Its scripts come after the page. */
+	const OURS = /^https:\/\/(www\.|app\.)?pipilot\.dev(\/|$)/;
+	let asking = false;
+	async function signIn() {
+		if (asking) return;
+		asking = true;
+		try {
+			for (let tries = 0; tries < 12 && OURS.test(state.url); tries++) {
+				if ((await inPage({ action: 'signedOut' }))?.value) { host.postMessage({ type: 'signIn' }); return; }
+				await new Promise(resolve => setTimeout(resolve, 500));
+			}
+		} finally { asking = false; }
+	}
 	/** Goes to a part of the AI chat, puts the text in its box and sends it: no round waits for a press of send. */
 	let auto = false, taken, seen, same = 0;
 	/** While the agent waits for the free AI, its finished answer goes to the chat by itself: one that is the same at three looks. */
@@ -323,8 +336,10 @@
 			state = message;
 			if (mode === 'page' && web.test(message.url)) { shown = message.url; if (document.activeElement !== address) address.value = shown; }
 			if (mode === 'page' && !message.loading && web.test(message.url) && (url !== message.url || title !== message.title || !message.loading)) host.postMessage({ type: 'visit', url: message.url, title: message.title });
+			if (mode === 'page' && !message.loading && OURS.test(message.url)) signIn();
 			show();
 		},
+		async signIn({ code }) { await inPage({ action: 'signIn', code }); },
 		loaded() { lines.length = 0; around = {}; drawSoon(); },
 		free(message) { if (message.back) { returns = message.text?.endsWith('\n') ? 'write' : 'send'; offering = undefined; drawTray(); } useFree(message); },
 		told: message => tell(message.text),

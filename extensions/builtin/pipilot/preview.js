@@ -117,9 +117,9 @@ async function open(root, target) {
 
 let browser;
 /** Makes the browser, which starts this project's web app when it has one. `toChat` hands the chat what the person picked. */
-function setUp(context, toChat) {
+function setUp(context, toChat, siteCode) {
 	const app = root => root && vscode.workspace.isTrusted && targetsFor(root).includes('web') ? start(root, 'web') : undefined;
-	return browser = createBrowser(context, { app, kill, toChat });
+	return browser = createBrowser(context, { app, kill, toChat, siteCode });
 }
 /** The app on a phone: the simulated one for a phone app, a phone-sized page for a web app. */
 async function openPhone(root) {

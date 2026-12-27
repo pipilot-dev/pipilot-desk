@@ -54,13 +54,15 @@ function freeName(folder, name) {
 }
 
 /** `app(root)` starts the project's web app: `{ child, url }`, or undefined when it has none. `toChat({ text, picture })`. */
-function createBrowser(context, { app, kill, toChat }) {
+function createBrowser(context, { app, kill, toChat, siteCode = async () => undefined }) {
 	const tabs = new Set();
 	const allowed = new Set();
 	const { globalState } = context;
 	const library = () => ({ history: globalState.get('browser.history', []), bookmarks: globalState.get('browser.bookmarks', []) });
 	const share = () => { const value = library(); for (const tab of tabs) tab.post({ type: 'library', library: value }); };
 	const save = async (name, value) => { await globalState.update(`browser.${name}`, value); share(); };
+	const OURS = ['https://pipilot.dev', 'https://www.pipilot.dev', 'https://app.pipilot.dev'];
+	const signedIn = new Set();
 	let last;
 	let nextId = 0;
 	let served;
@@ -175,6 +177,14 @@ function createBrowser(context, { app, kill, toChat }) {
 				case 'open': { const other = newTab(message.address, false); if (!message.address) other.home(true); break; }
 				case 'outside': if (/^https?:\/\//.test(message.url)) vscode.env.openExternal(vscode.Uri.parse(message.url)); break;
 				case 'visit': tab.url = message.url; panel.title = String(message.title || new URL(message.url).host).slice(0, 60); visit(message); break;
+				// Once for each address and run of the IDE: someone who signs out there stays out.
+				case 'signIn': {
+					let origin; try { ({ origin } = new URL(tab.url)); } catch { break; }
+					if (!OURS.includes(origin) || signedIn.has(origin)) break;
+					signedIn.add(origin);
+					siteCode().then(code => { if (code) tab.post({ type: 'signIn', code }); else signedIn.delete(origin); });
+					break;
+				}
 				case 'bookmark': { const others = library().bookmarks.filter(({ url }) => url !== message.url); if (/^https?:\/\//.test(message.url)) save('bookmarks', message.on ? [...others, { url: message.url, title: message.title }] : others); break; }
 				case 'forget': save('history', []); break;
 				case 'shot': toChat({ picture: `data:image/png;base64,${message.data}` }); break;

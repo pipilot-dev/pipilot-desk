@@ -90,6 +90,7 @@ The browser tab is two views. An extension webview draws its toolbar and own pag
 - Free AI in the chat is the model of PiPilot's own agent (`extensions/pipilot-engine/free-model.mjs`), so every tool, mode, approval and the Stop button work as with PiPilot's models. `free-ai.js` has the format: the first message (rules, tools, project, files, the request last), an answer's action blocks as tool calls (`steps`), and what came of them for the next message (`results`). The agent waits for the answer with a `freeTurn`; the toolbar brings it once it is finished.
 - Duck.ai sends at most 16,000 characters. What is longer goes along as a PDF (`pdf.js`), except code, whose spaces a PDF loses: that is asked for in parts.
 - When a conversation there passes `pipilot.freeAi.compactAt` tokens (estimated), the next message begins a new one with a summary made here and the files as they are.
+- PiPilot's website opened with nobody signed in is signed in as the person in the chat. The toolbar sees it (`signedOut` in `media/page.js`), the extension checks the address and asks the agent for a one-time code (`siteCode`), and the page trades it with its own `window.pipilotSignIn`. The IDE's tokens never reach a page. The server half is `/api/cloud/idesignin` of the website.
 - `documents.js` reads what is attached to a message. Pictures and PDFs go in the page's own file box, in parts (`part`, `attach` in `media/page.js`).
 - A website has no host page to hand the workbench's shortcuts back. On Linux `site::leaves_key` says which keys the workbench takes from it.
 

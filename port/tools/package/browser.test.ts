@@ -129,3 +129,18 @@ test('a downloaded file reaches the chat as a picture, as text or as a copy in t
 	expect(readFileSync(join(project, 'downloads/report (1).pdf'))).toEqual(readFileSync(pdf));
 	expect(await told({ type: 'file', path: join(project, 'gone.zip') })).toContain('ENOENT');
 });
+
+test('PiPilot\'s own website is signed in once, and no other address gets a code', async () => {
+	let codes = 0;
+	const { newTab } = createBrowser({ globalState: { get: (_: string, or: unknown) => or, update: async () => {} } }, { app: () => undefined, kill: () => {}, toChat: () => {}, siteCode: async () => { codes++; return codes === 1 ? undefined : `code-${codes}`; } });
+	newTab();
+	await Bun.sleep(1);
+	const ask = async (url: string) => { posted.length = 0; fromToolbar({ type: 'visit', url, title: 'x' }); fromToolbar({ type: 'signIn' }); await Bun.sleep(2); return posted.filter(({ type }) => type === 'signIn'); };
+	for (const url of ['https://pipilot.dev.evil.com/', 'http://app.pipilot.dev/', 'https://shop.pipilot.dev/', 'https://duck.ai/']) expect(await ask(url)).toEqual([]);
+	expect(codes).toBe(0);
+	expect(await ask('https://app.pipilot.dev/#')).toEqual([]);
+	// Nobody was signed in to the chat then. Now there is.
+	expect(await ask('https://app.pipilot.dev/?p=1')).toEqual([{ type: 'signIn', code: 'code-2' }]);
+	expect(await ask('https://app.pipilot.dev/')).toEqual([]);
+	expect(await ask('https://pipilot.dev/')).toEqual([{ type: 'signIn', code: 'code-3' }]);
+});

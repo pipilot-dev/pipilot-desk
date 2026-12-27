@@ -22,12 +22,13 @@ const LOCAL = new Set(['user', 'text', 'tool', 'toolResult', 'permission', 'ques
 exports.activate = context => {
 	const output = vscode.window.createOutputChannel('PiPilot');
 	preview.setOutput(output);
-	const browser = preview.setUp(context, async ({ text, picture, question, size }) => { await showChat(); if (question !== undefined && !cloud.attached) freeAnswer(question, text, size); else post(picture ? { type: 'image', url: picture } : { type: 'quote', text }); });
+	const browser = preview.setUp(context, async ({ text, picture, question, size }) => { await showChat(); if (question !== undefined && !cloud.attached) freeAnswer(question, text, size); else post(picture ? { type: 'image', url: picture } : { type: 'quote', text }); }, siteCode);
 	const root = vscode.workspace.workspaceFolders?.find(folder => folder.uri.scheme === 'file')?.uri.fsPath;
 	// Not for a home or root folder: recording those would read the whole disk.
 	const changes = root && root !== os.homedir() && path.dirname(root) !== root ? new Changes(root, context.globalStorageUri.fsPath) : undefined;
 	const computer = new Computer(output);
 	const inlineEdits = new Map();
+	const siteCodes = new Map();
 	let editId = 0;
 	let busy = false;
 	let engine;
@@ -72,7 +73,7 @@ exports.activate = context => {
 			child.stdin.on('error', () => {});
 			child.stderr.on('data', data => output.append(data.toString()));
 			readline.createInterface({ input: child.stdout }).on('line', line => { try { receive(JSON.parse(line)); } catch (error) { output.appendLine(`${error.message}: ${line.slice(0, 200)}`); } });
-			const ended = detail => { if (engine !== child) return; engine = undefined; busy = false; computer.end(); cloud.engineEnded(); for (const done of inlineEdits.values()) done({ error: 'The agent stopped.' }); inlineEdits.clear(); post({ type: 'error', text: `The agent stopped (${detail}). Send a message to start it again.` }); post({ type: 'busy', busy: false }); };
+			const ended = detail => { if (engine !== child) return; engine = undefined; busy = false; computer.end(); cloud.engineEnded(); for (const done of inlineEdits.values()) done({ error: 'The agent stopped.' }); inlineEdits.clear(); for (const done of siteCodes.values()) done(); siteCodes.clear(); post({ type: 'error', text: `The agent stopped (${detail}). Send a message to start it again.` }); post({ type: 'busy', busy: false }); };
 			child.on('error', error => ended(error.message));
 			child.on('exit', code => ended(`exit ${code}`));
 			send({ type: 'autoApprove', value: autoApprove() });
@@ -95,6 +96,17 @@ exports.activate = context => {
 		const skipped = await changes.undo(file);
 		await showChanges();
 		if (skipped.length) vscode.window.showInformationMessage(`Not undone, because you edited it since: ${skipped.join(', ')}`);
+	}
+
+	/** A code that signs PiPilot's website in once as the person in the chat; none when nobody is. */
+	function siteCode() {
+		if (!root || !vscode.workspace.isTrusted) return Promise.resolve();
+		return new Promise(resolve => {
+			const id = crypto.randomUUID();
+			siteCodes.set(id, resolve);
+			setTimeout(() => { if (siteCodes.delete(id)) resolve(); }, 45_000);
+			send({ type: 'siteCode', id });
+		});
 	}
 
 	async function editSelection() {
@@ -159,6 +171,7 @@ exports.activate = context => {
 		if (message.type === 'browser') { send({ type: 'answer', id: message.id, value: await browser.use(root, message.request) }); return; }
 		if (message.type === 'computer') { send({ type: 'answer', id: message.id, value: await computer.act(message.request) }); return; }
 		if (message.type === 'ide') { send({ type: 'answer', id: message.id, value: await ide(context, root, message.kind, message.input) }); return; }
+		if (message.type === 'siteCode') { siteCodes.get(message.id)?.(message.code); siteCodes.delete(message.id); return; }
 		if (message.type === 'inlineEdit') { inlineEdits.get(message.id)?.(message); inlineEdits.delete(message.id); return; }
 		if (message.type === 'busy') {
 			busy = message.busy;

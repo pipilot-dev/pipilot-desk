@@ -234,6 +234,9 @@ jobs:
             native/target/PiPilot-*-win32-x64.zip
             native/target/PiPilotUserSetup-x64-*.exe
             native/target/win32-x64*.json
+      # The setup program alone, for a quick download while trying a build.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: windows-setup-only, compression-level: 0, if-no-files-found: error, path: 'native/target/PiPilotUserSetup-x64-*.exe' }
 
   draft:
     if: inputs.draft

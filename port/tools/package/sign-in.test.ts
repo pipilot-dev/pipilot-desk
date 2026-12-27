@@ -12,7 +12,7 @@ const now = () => Math.floor(Date.now() / 1000);
 const tokenOf = (claims: object) => `h.${Buffer.from(JSON.stringify({ sub: 'u', ...claims })).toString('base64url')}.s`;
 
 /** Asks the engine who is signed in, with a sign-in that ran out, and gives what it said and what the server was asked. */
-async function start(claims: object, answer: (path: string, form: URLSearchParams, save: (session: object) => void) => Response, message: object = { type: 'account' }, until = 'account') {
+async function start(claims: object, answer: (path: string, form: URLSearchParams, save: (session: object) => void) => Response, message: object = { type: 'account' }, until = 'account', site?: (request: Request) => Response | undefined) {
 	const home = mkdtempSync(join(base, 'home-'));
 	const file = join(home, '.pipilot/credentials.json');
 	const save = (session: object) => writeFileSync(file, JSON.stringify(session));
@@ -21,6 +21,7 @@ async function start(claims: object, answer: (path: string, form: URLSearchParam
 	const asked: string[] = [];
 	const server = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(request) {
 		const url = new URL(request.url);
+		if (url.pathname === '/api/cloud/idesignin') return site?.(request) ?? new Response('{}', { status: 403 });
 		if (!url.pathname.endsWith('/token')) return new Response('{}', { status: 404 });
 		const body = await request.text();
 		asked.push(url.pathname);
@@ -67,4 +68,13 @@ test('a prompt with a sign-in that ended says so and offers to sign in', async (
 	const { said } = await start({ client_id: APP }, refused, { type: 'prompt', text: 'Hi', mode: 'agent' }, 'account');
 	expect(said.find(({ type }) => type === 'error').text).toBe('Your sign-in has ended. Sign in again, then send your message once more.');
 	expect(said.at(-1).signedIn).toBe(false);
+});
+
+test('the website gets a code for the person signed in here, and none when it is refused', async () => {
+	const saved = { client_id: APP };
+	const server = (path: string) => path === '/auth/v1/oauth/token' ? renewed(saved) : refused();
+	const { said } = await start(saved, server, { type: 'siteCode', id: 'x' }, 'siteCode');
+	expect(said.at(-1)).toEqual({ type: 'siteCode', id: 'x' });
+	const given = await start(saved, server, { type: 'siteCode', id: 'y' }, 'siteCode', request => request.headers.get('authorization') === `Bearer ${tokenOf(saved)}` && request.method === 'POST' ? Response.json({ code: 'once' }) : undefined);
+	expect(given.said.at(-1)).toEqual({ type: 'siteCode', id: 'y', code: 'once' });
 });

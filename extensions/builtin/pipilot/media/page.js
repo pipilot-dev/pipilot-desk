@@ -112,6 +112,7 @@
 	const key = (node, name) => ['keydown', 'keypress', 'keyup'].map(type => node.dispatchEvent(new KeyboardEvent(type, { key: name, code: name, keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true })))[0];
 	/** The chat's own send button, if it has one and it is ready. */
 	const sendBox = () => [...document.querySelectorAll('button,[role=button]')].find(node => visible(node) && !node.disabled && /^(send|submit)$/i.test(clean(node.getAttribute('aria-label') || node.title || node.innerText)));
+	const OURS = ['https://pipilot.dev', 'https://www.pipilot.dev', 'https://app.pipilot.dev'];
 	const actions = {
 		screen: () => screen(),
 		tap({ ref }) {
@@ -228,6 +229,10 @@
 			for (const type of ['input', 'change']) box.dispatchEvent(new Event(type, { bubbles: true }));
 			return { done: true };
 		},
+		/** Whether this is PiPilot's website with nobody signed in. */
+		signedOut: () => OURS.includes(location.origin) && typeof window.pipilotSignIn === 'function' && !Object.keys(localStorage).some(name => /^sb-.+-auth-token$/.test(name)),
+		/** Signs the person in there. The page may have changed since it was asked, so its address is looked at again. */
+		signIn({ code }) { if (!actions.signedOut()) return false; window.pipilotSignIn(code); return true; },
 		/** Puts text in the page's message box and sends it: no round waits for the person to press send. */
 		fill({ text, first }) {
 			const box = [...document.querySelectorAll('textarea,[contenteditable=""],[contenteditable=true]')].find(node => !node.disabled && visible(node));
