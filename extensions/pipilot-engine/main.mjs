@@ -201,7 +201,8 @@ function createAgent(resume) {
 	});
 }
 
-async function account() {
+/** `failed` says why signing in did not work. */
+async function account(failed) {
 	try {
 		const session = await currentSession();
 		token = session.access_token;
@@ -209,7 +210,7 @@ async function account() {
 		await Promise.all([handlers.sessions(), loadSkills()]);
 		await showUsage();
 	} catch (error) {
-		send({ type: 'account', signedIn: false, tiers: TIERS, tier, error: error instanceof NotSignedIn ? undefined : error.message });
+		send({ type: 'account', signedIn: false, tiers: TIERS, tier, error: failed ?? (error instanceof NotSignedIn ? undefined : error.message) });
 	}
 }
 
@@ -394,8 +395,9 @@ const handlers = {
 		send({ type: 'history', events: replay(row.transcript), title: titleOf(row.title) });
 	},
 	signIn: async () => {
-		try { await login(); } catch (error) { send({ type: 'error', text: error.message }); }
-		await account();
+		let failed;
+		try { await login(); } catch (error) { failed = error.message; }
+		await account(failed);
 	},
 	signOut: async () => { handlers.newChat(); await clear(); await account(); },
 };

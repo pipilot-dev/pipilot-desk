@@ -353,6 +353,28 @@ fn a_chat_goes_to_the_cloud_and_back(cx: &mut TestAppContext) {
     }
 }
 
+/// A sign-in that did not work leaves the button to try again, on the start screen and under a conversation.
+#[gpui::test]
+fn offers_sign_in_again(cx: &mut TestAppContext) {
+    let (_, chat, sent, cx) = open(cx);
+    let failed = json!({ "type": "account", "signedIn": false, "tiers": [], "tier": "nitro", "error": "Timed out" });
+    for events in [vec![], vec![json!({ "type": "user", "text": "Go", "mode": "agent" })]] {
+        tell(&chat, &events, cx);
+        for width in [260., 1200.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            tell(&chat, &[json!({ "type": "signInUrl", "url": "https://pipilot.dev" }), failed.clone()], cx);
+        }
+        chat.read_with(cx, |chat, _| {
+            assert_eq!(chat.story.items.len(), events.len(), "it is no part of the conversation");
+            assert_eq!(chat.facts.sign_in_failed.as_deref(), Some("Timed out"));
+        });
+        sent.borrow_mut().clear();
+        let place = cx.debug_bounds("sign-in").expect("the button is in view").center();
+        cx.simulate_click(place, Modifiers::default());
+        assert!(sent.borrow().iter().any(|message| message["type"] == "signIn"));
+    }
+}
+
 /// An input method's keys are its own until it commits, and only then does Enter send.
 #[gpui::test]
 fn composes_with_an_input_method(cx: &mut TestAppContext) {

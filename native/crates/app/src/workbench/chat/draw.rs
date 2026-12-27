@@ -785,6 +785,22 @@ impl Chat {
             .on_click(cx.listener(move |chat, _, _, cx| chat.open_session(id.clone(), cx)))
     }
 
+    /// The buttons of signing in, under why it did not work last time.
+    fn sign_in(&self, cx: &mut Context<Self>) -> Div {
+        let mut row = div().flex().flex_wrap().gap(px(8.));
+        if let Some(url) = self.facts.sign_in_url.clone() {
+            let copy = url.clone();
+            let copied = self.was_copied("sign-in");
+            row = row
+                .child(self.ink.primary("start", "Open again").px(px(22.)).py(px(10.)).child("Open again").on_click(cx.listener(move |chat, _, _, cx| chat.open_page(&url, cx))))
+                .child(self.ink.quiet("copy-link", "Copy link").px(px(20.)).py(px(10.)).child(if copied { "Link copied" } else { "Copy link" }).on_click(cx.listener(move |chat, _, _, cx| chat.copy("sign-in".into(), copy.clone(), cx))));
+        } else {
+            row = row.child(self.ink.primary("start", "Sign in").debug_selector(|| "sign-in".into()).px(px(22.)).py(px(10.)).rounded(px(12.)).child("Sign in").on_click(cx.listener(|chat, _, _, cx| chat.post(json!({ "type": "signIn" }), cx))));
+        }
+        let failed = self.facts.sign_in_failed.clone().filter(|_| self.facts.sign_in_url.is_none());
+        div().flex().flex_col().gap(px(14.)).mt(px(6.)).children(failed.map(|why| div().id("sign-in-failed").role(gpui::Role::Alert).max_w(px(460.)).text_color(self.ink.bad).child(why))).child(row)
+    }
+
     fn welcome(&self, cx: &mut Context<Self>) -> Div {
         let middle = self.tab;
         let narrow = self.width.get() < px(430.);
@@ -802,25 +818,12 @@ impl Chat {
                 .child(words("PiPilot runs code from your project to build and preview it. Continue if you made it or know who did."))
                 .child(command("Choose trust", "workbench.trust.manage"));
         }
-        if let Some(url) = self.facts.sign_in_url.clone() {
-            let copy = url.clone();
-            let copied = self.was_copied("sign-in");
-            return page.child(title("Finish in your browser")).child(words("This page continues by itself once you have signed in.")).child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .mt(px(6.))
-                    .child(self.ink.primary("start", "Open again").px(px(22.)).py(px(10.)).child("Open again").on_click(cx.listener(move |chat, _, _, cx| chat.open_page(&url, cx))))
-                    .child(self.ink.quiet("copy-link", "Copy link").px(px(20.)).py(px(10.)).child(if copied { "Link copied" } else { "Copy link" }).on_click(cx.listener(move |chat, _, _, cx| chat.copy("sign-in".into(), copy.clone(), cx)))),
-            );
+        if self.facts.sign_in_url.is_some() {
+            return page.child(title("Finish in your browser")).child(words("This page continues by itself once you have signed in.")).child(self.sign_in(cx));
         }
         match self.facts.signed_in {
             None => return page.child(div().text_color(self.ink.faint).child("Connecting")),
-            Some(false) => {
-                return page.child(title("Welcome aboard")).child(words("Sign in with your PiPilot account. Your plan and projects come with it, and new accounts are free.")).child(
-                    self.ink.primary("start", "Sign in").mt(px(6.)).px(px(22.)).py(px(10.)).rounded(px(12.)).child("Sign in").on_click(cx.listener(|chat, _, _, cx| chat.post(json!({ "type": "signIn" }), cx))),
-                );
-            }
+            Some(false) => return page.child(title("Welcome aboard")).child(words("Sign in with your PiPilot account. Your plan and projects come with it, and new accounts are free.")).child(self.sign_in(cx)),
             Some(true) => {}
         }
         let starters = [("phone", "Open the preview and test it", TRY, Mode::Agent), ("search", "Explain this project", EXPLAIN, Mode::Agent), ("map", "Plan a feature", "", Mode::Plan)];
@@ -1060,7 +1063,9 @@ impl Render for Chat {
                 .into_any_element()
         };
         let dawn = self.dawn();
-        let dock = ready.then(|| self.dock(window, cx));
+        let out = started && self.facts.has_folder && self.facts.trusted && (self.facts.signed_in == Some(false) || self.facts.sign_in_url.is_some());
+        // A conversation whose account signed out has its way back in where the message box was.
+        let dock = if ready { Some(self.dock(window, cx)) } else { out.then(|| div().flex_none().w_full().flex().justify_center().child(div().w_full().max_w(px(MEASURE)).px(px(side)).pb(px(18.)).child(self.sign_in(cx)))) };
         let stage = div().relative().flex_1().min_h_0().flex().flex_col().overflow_hidden().when(middle, |stage| stage.justify_center()).children(dawn).child(log).children(dock);
         let width = self.width.clone();
         let view = cx.entity_id();

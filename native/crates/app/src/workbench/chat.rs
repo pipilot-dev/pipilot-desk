@@ -110,6 +110,8 @@ struct Facts {
     /// Not known until the account is.
     signed_in: Option<bool>,
     sign_in_url: Option<String>,
+    /// Why the last sign-in did not work.
+    sign_in_failed: Option<String>,
     tiers: Vec<String>,
     tier: String,
     runs_freely: bool,
@@ -265,10 +267,7 @@ impl Chat {
                 self.facts.sign_in_url = None;
                 self.facts.tiers = list_of(&message["tiers"]).map(text).collect();
                 self.facts.tier = text(&message["tier"]);
-                if message["error"].is_string() {
-                    self.story.apply(&json!({ "type": "error", "text": message["error"] }));
-                    self.sync_list();
-                }
+                self.facts.sign_in_failed = message["error"].as_str().map(str::to_owned);
             }
             "trusted" => self.facts.trusted = true,
             "signInUrl" => self.facts.sign_in_url = message["url"].as_str().map(str::to_owned),

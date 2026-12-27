@@ -22,6 +22,13 @@ const edits: [RegExp, string, string][] = [
 	[/anyclaude-sdk[/\\]dist[/\\]agent\.js$/, 'history.splice(0, history.length, ...prior);', "history.splice(1, history.length, ...(prior[0].role === 'system' ? prior.slice(1) : prior));"],
 	// A run in the cloud has a token of its own (cloud-run.mjs) instead of the person's sign-in.
 	[/cli[/\\]dist[/\\]session\.js$/, 'export async function currentSession() {', 'export async function currentSession() {\n    if (globalThis.pipilotRunToken) return { access_token: globalThis.pipilotRunToken };'],
+	// Someone who signs in with Google on the way needs more than three minutes, and is in the IDE, not a terminal.
+	[/cli[/\\]dist[/\\]oauth\.js$/, `browser (3 minutes).')); }, 180_000);`, "browser. Choose Sign in to try again.')); }, 900_000);"],
+	[/cli[/\\]dist[/\\]oauth\.js$/, 'Run <code>pipilot login</code> to try again.', 'Go back to PiPilot and choose Sign in to try again.'],
+	[/cli[/\\]dist[/\\]oauth\.js$/, 'Return to your terminal — PiPilot is ready to build.', 'Go back to PiPilot. It is ready to build.'],
+	[/cli[/\\]dist[/\\]oauth\.js$/, 'aborted. Run `pipilot login` again.', 'aborted. Choose Sign in to try again.'],
+	// A system without xdg-open ends the agent otherwise; the chat shows the address either way.
+	[/cli[/\\]dist[/\\]browser\.js$/, "'xdg-open', [url], { stdio: 'ignore', detached: true })", "'xdg-open', [url], { stdio: 'ignore', detached: true }).on('error', () => {})"],
 ];
 const result = await Bun.build({
 	entrypoints: [join(source, 'main.mjs')],
@@ -32,7 +39,7 @@ const result = await Bun.build({
 	plugins: [{
 		name: 'ide-options',
 		setup(builder) {
-			builder.onLoad({ filter: /(PiPilotAgent|[/\\]mcp[/\\]client|anyclaude-sdk[/\\]dist[/\\]agent|cli[/\\]dist[/\\]session)\.js$/ }, async args => {
+			builder.onLoad({ filter: /(PiPilotAgent|[/\\]mcp[/\\]client|anyclaude-sdk[/\\]dist[/\\]agent|cli[/\\]dist[/\\](session|oauth|browser))\.js$/ }, async args => {
 				let contents = await Bun.file(args.path).text();
 				for (const [, from, to] of edits.filter(([file]) => file.test(args.path))) {
 					if (contents.split(from).length !== 2) throw new Error(`${args.path}: expected once: ${from}`);
