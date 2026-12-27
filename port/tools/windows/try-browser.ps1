@@ -14,6 +14,7 @@ public static class Win {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
   [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr w);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr a, int x, int y, int cx, int cy, uint f);
@@ -54,6 +55,8 @@ $window = $process.MainWindowHandle
 if (-not $window) { Save-Screen 'no-window'; throw 'The IDE opened no window' }
 [void][Win]::ShowWindow($window, 3)
 Start-Sleep 20
+# The process has more top windows than the one people see.
+$window = [Win]::GetForegroundWindow()
 Save-Screen 'opened'
 Send-Keys '^%b' 10
 Save-Screen 'browser'
@@ -66,13 +69,13 @@ foreach ($site in 'https://example.com', 'https://www.google.com') {
 	Save-Screen $name
 	$log += Write-Windows $name
 }
+$log | Tee-Object (Join-Path $Out 'windows.txt')
 if ($Raise) {
 	# The windows in the IDE's own, the lowest first: which one hides the page?
 	$hosts = @([Win]::Children($window) | Where-Object { [Win]::Name($_) -eq 'RSCodeWebviewHost' })
 	[void][Win]::SetWindowPos($hosts[-1], [IntPtr]::Zero, 0, 0, 0, 0, 0x13)
 	Start-Sleep 3
 	Save-Screen 'raised'
-	$log += Write-Windows 'raised'
+	Write-Windows 'raised' | Tee-Object (Join-Path $Out 'windows.txt') -Append
 }
-$log | Tee-Object (Join-Path $Out 'windows.txt')
 Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
