@@ -226,11 +226,24 @@
 			for (const type of ['input', 'change']) box.dispatchEvent(new Event(type, { bubbles: true }));
 			return { done: true };
 		},
-		/** Puts text in the page's message box, for the person to send. */
+		/** The chat's own send button, if it has one. */
+		const sendBox = () => [...document.querySelectorAll('button,[role=button]')].find(node => visible(node) && !node.disabled && /^(send|submit)$/i.test(clean(node.getAttribute('aria-label') || node.title || node.innerText)));
+		/** Puts text in the page's message box and sends it: no round waits for the person to press send. */
 		fill({ text, first }) {
 			const box = [...document.querySelectorAll('textarea,[contenteditable=""],[contenteditable=true]')].find(node => !node.disabled && visible(node));
 			if (!box) return { done: false };
 			if (text) { actions.type({ ref: refOf(box), text: first ? text + (/^\[PiPilot/.test(box.value) ? '' : box.value ?? '') : (box.value ?? '') + text }); box.scrollTop = box.scrollHeight; }
+			return { done: true, sent: !!sendBox() };
+		},
+		/** Sends what is in the message box: its own button when there is one, Enter otherwise. */
+		send() {
+			const box = [...document.querySelectorAll('textarea,[contenteditable=""],[contenteditable=true]')].find(node => !node.disabled && visible(node) && clean(node.value ?? node.textContent));
+			if (!box) return { done: false };
+			const button = sendBox();
+			if (button) { button.click(); return { done: true }; }
+			box.focus({ preventScroll: true });
+			key(box, 'Enter');
+			if (box.localName === 'textarea' && box.form) box.form.requestSubmit();
 			return { done: true };
 		},
 	};

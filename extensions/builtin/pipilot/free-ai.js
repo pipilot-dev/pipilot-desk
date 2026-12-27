@@ -53,7 +53,7 @@ pipilot:tool grep
 \`\`\``;
 const HOW = `RULES
 - Never guess what is in a file you have not seen. Ask for it and stop there: the next message has it.
-- Ask for all you need in one round, several blocks at once. I press send for each round, so make each one count.
+- Ask for all you need in one round, several blocks at once. Each round sends itself as soon as it is ready, so make each one count.
 - Copy SEARCH lines character for character, indentation included, and take just enough lines that they occur once in the file.
 - Write complete, working code with its imports and error handling. Never write "...", "rest unchanged" or a placeholder.
 - When what a block holds has \`\`\` in it, put four backticks around the block.

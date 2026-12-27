@@ -172,7 +172,7 @@
 			FREE.test(state.url) && !returns && el('button', { class: 'chip', title: 'Puts instructions, your list of files and the open file in the message box, so that its answers can change files here once you approve them', onclick: () => host.postMessage({ type: 'format' }) }, icon('file', 15), el('strong', {}, 'Let it edit my project')),
 			FREE.test(state.url) ? chat && chip('chat', 'Whole chat', '', () => take('page')) : chip('file', 'Page text', '', () => take('page')),
 		].filter(Boolean);
-		tray.replaceChildren(el('span', { class: 'label' }, file ? 'Downloaded' : 'Send to PiPilot'), el('div', { class: 'things' }, ...things, (!things.length || auto) && el('small', {}, returns ? `${returns === 'write' ? 'Write your request at the end of the message there, then press send.' : 'Your message is ready there.'} ${auto ? 'The answer comes back by itself.' : 'The answer comes back from here.'}` : 'Answers and pictures from this chat show here. You can also select any text.')), el('span', { role: 'status' }, said), tool('close', 'Hide this bar', () => { if (file) file = undefined; else offering = false; drawTray(); }));
+		tray.replaceChildren(el('span', { class: 'label' }, file ? 'Downloaded' : 'Send to PiPilot'), el('div', { class: 'things' }, ...things, (!things.length || auto) && el('small', {}, returns ? `${returns === 'write' ? 'Write your request at the end of the message there; it sends by itself.' : 'Your message is ready there and goes by itself.'} ${auto ? 'The answer comes back by itself.' : 'The answer comes back from here.'}` : 'Answers and pictures from this chat show here. You can also select any text.')), el('span', { role: 'status' }, said), tool('close', 'Hide this bar', () => { if (file) file = undefined; else offering = false; drawTray(); }));
 	}
 	function tell(text) { said = text; clearTimeout(saidUntil); saidUntil = setTimeout(() => { said = undefined; drawTray(); }, 4000); drawTray(); }
 	async function look() {
@@ -197,7 +197,7 @@
 		// The page may not read another site's picture; the extension can fetch it.
 		if (value?.data) host.postMessage({ type, data: value.data }); else if (/^https:/.test(src)) host.postMessage({ type, src }); else tell('This picture could not be read.');
 	}
-	/** Goes to a part of the AI chat, and puts the person's text in its box for them to send. */
+	/** Goes to a part of the AI chat, puts the text in its box and sends it: no round waits for a press of send. */
 	let auto = false, taken, seen, same = 0;
 	/** While the agent waits for the free AI, its finished answer goes to the chat by itself: one that is the same at three looks. */
 	function comeBack({ stamp, writing } = {}) {
@@ -221,7 +221,13 @@
 			if (mode !== 'page' || !FREE.test(state.url)) continue;
 			if (fresh) { if (!(await inPage({ action: 'press', names: ['new chat'] }))?.value?.done) continue; fresh = false; await new Promise(resolve => setTimeout(resolve, 800)); }
 			const request = names ? { action: 'press', names } : { action: 'fill', text, first: back };
-			if ((await inPage(request))?.value?.done) { if (files.length) await attach(files); taken = (await inPage({ action: 'look' }))?.value?.stamp; auto = !!waits; same = 0; site('focus'); return; }
+			if ((await inPage(request))?.value?.done) {
+				if (files.length) await attach(files);
+				taken = (await inPage({ action: 'look' }))?.value?.stamp; auto = !!waits; same = 0; site('focus');
+				// Each round sends itself: after the files, so a picture goes with its message.
+				if (!names && text) for (let tries = 0; tries < 15; tries++) { if ((await inPage({ action: 'send' }))?.value?.done) break; await new Promise(resolve => setTimeout(resolve, 300)); }
+				return;
+			}
 		}
 		if (text) tell('The page did not take your text. Copy it there yourself.');
 	}
