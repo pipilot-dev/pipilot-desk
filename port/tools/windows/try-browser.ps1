@@ -72,6 +72,13 @@ foreach ($site in 'https://example.com', 'https://www.google.com') {
 	Save-Screen $name
 	$log += Write-Windows $name
 }
+# A file to save, which the bar under the page offers to the chat; then the AI chat, with its bar.
+Send-Keys '^l'
+Send-Keys 'https://codeload.github.com/octocat/Hello-World/zip/refs/heads/master' 1
+Send-Keys '{ENTER}' 8
+Save-Screen 'download'
+Send-Keys '^%i' 15
+Save-Screen 'free-ai'
 # The button that gives the chat the whole window, second from the right in its title.
 $right = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Right
 foreach ($name in 'maximized', 'restored') {
