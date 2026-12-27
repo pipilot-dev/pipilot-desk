@@ -1,6 +1,7 @@
 // The browser: editor tabs that show any website in the system's own web engine. Each tab's toolbar (media/browser.js)
 // drives its page directly; this side keeps history and bookmarks, starts the project's app, and lets PiPilot use a page.
 const vscode = require('vscode');
+const { fenced, prompt, questionOf, read, SECRET } = require('./free-ai.js');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -51,7 +52,6 @@ function freeName(folder, name) {
 	const { name: stem, ext } = path.parse(name);
 	for (let number = 0; ; number++) { const file = path.join(folder, `${stem}${number ? ` (${number})` : ''}${ext}`); if (!fs.existsSync(file)) return file; }
 }
-const fenced = (text, language = '') => { const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(([run]) => run.length + 1))); return `${fence}${language}\n${text}\n${fence}\n`; };
 
 /** `app(root)` starts the project's web app: `{ child, url }`, or undefined when it has none. `toChat({ text, picture })`. */
 function createBrowser(context, { app, kill, toChat }) {
@@ -99,7 +99,7 @@ function createBrowser(context, { app, kill, toChat }) {
 		const url = small && pictureUrl(small);
 		if (url) { toChat({ picture: url }); return 'Added to the chat'; }
 		const text = small && size <= 60_000 && !small.includes(0) && small.toString('utf8');
-		if (text && !text.includes('\uFFFD')) { toChat({ text: `${name}:\n${fenced(text, path.extname(name).slice(1))}` }); return 'Added to the chat'; }
+		if (text && !text.includes('\uFFFD')) { toChat({ text: `${name}:\n${fenced(text, path.extname(name).slice(1))}\n` }); return 'Added to the chat'; }
 		const root = folder();
 		if (!root) throw new Error('Open a folder first: this file is copied there for PiPilot.');
 		await fs.promises.mkdir(path.join(root, 'downloads'), { recursive: true });
@@ -109,14 +109,34 @@ function createBrowser(context, { app, kill, toChat }) {
 		toChat({ text: `@${inProject} ` });
 		return `Copied to ${inProject}`;
 	}
-	/** Shows the AI chat: its open tab, the given empty one, or a new one. */
-	function freeAi({ kind = 'chat', text = '' } = {}, from) {
+	/** The errors the editor finds in these files. */
+	const errorsIn = (root, names) => names.flatMap(name => vscode.languages.getDiagnostics(vscode.Uri.joinPath(vscode.Uri.file(root), name)).filter(({ severity }) => severity === 0).slice(0, 8).map(({ range, message }) => `${name} line ${range.start.line + 1}: ${message.split('\n')[0].slice(0, 300)}`)).slice(0, 25);
+	/** A request as the free AI gets it, with the files it names, the one in the editor and its errors. */
+	async function aboutProject(about) {
+		const root = folder();
+		if (!root || !vscode.workspace.isTrusted) return prompt(about);
+		const names = (await vscode.workspace.findFiles('**/*', '**/{node_modules,.git,dist,build,out,target,vendor,.next}/**', 400)).map(uri => vscode.workspace.asRelativePath(uri, false)).sort();
+		const open = (vscode.window.activeTextEditor ?? vscode.window.visibleTextEditors[0])?.document.uri;
+		const files = [...about.files ?? [], ...[...about.request.matchAll(/(?:^|\s)@([^\s@]+)/g)].map(([, name]) => name.replace(/[.,;:!?)]+$/, ''))];
+		if (open?.scheme === 'file' && vscode.workspace.getWorkspaceFolder(open)) files.push(vscode.workspace.asRelativePath(open, false));
+		return prompt({ ...about, root, files, names, problems: errorsIn(root, files.filter(name => !SECRET.test(name))) });
+	}
+	/**
+	 * Shows the AI chat: its open tab, the given empty one, or a new one. `about` is a request for the project (`prompt`),
+	 * `text` a message that is ready; the answers to both come back to the chat, by themselves with `auto`. `fresh` begins
+	 * a new conversation there.
+	 */
+	async function freeAi({ kind = 'chat', text = '', about, attach = [], fresh = false, auto = false } = {}, from) {
+		if (about) text = await aboutProject(about);
 		let tab = [...tabs].find(({ url }) => isFree(url));
 		const open = !!tab;
 		if (!tab) { tab = from && !from.url ? from : newTab(undefined, false); tab.go(FREE_AI); }
 		tab.panel.reveal(undefined, false);
-		if (!open || text || kind !== 'chat') tab.post({ type: 'free', kind, text });
+		if (text) tab.asked = questionOf(text);
+		if (!open || text || kind !== 'chat') tab.post({ type: 'free', kind, text, back: !!text, fresh: open && fresh, files: attach, auto });
 	}
+	/** Nobody waits for an answer any more: the next one stays there until the person brings it. */
+	const freeOver = () => { for (const tab of tabs) if (isFree(tab.url)) tab.post({ type: 'over' }); };
 	async function servers(tab) {
 		const live = (await Promise.all(PORTS.map(async port => (await listens(port, '127.0.0.1') || await listens(port, '::1')) && port))).filter(Boolean);
 		tab.post({ type: 'servers', servers: live.map(port => ({ url: `http://localhost:${port}/`, title: `Port ${port}`, live: true })) });
@@ -159,7 +179,9 @@ function createBrowser(context, { app, kill, toChat }) {
 				case 'forget': save('history', []); break;
 				case 'shot': toChat({ picture: `data:image/png;base64,${message.data}` }); break;
 				case 'freeAi': freeAi({ kind: message.kind }, tab); break;
-				case 'text': toChat({ text: `${{ selection: 'From', answer: 'An answer from', page: message.ai ? 'A chat on' : 'The page' }[message.what]} ${message.ai ? 'Duck.ai' : message.url}:\n\n${String(message.text).slice(0, 60_000)}\n` }); tab.post({ type: 'told', text: 'Added to the chat' }); break;
+				case 'text': if (message.what === 'answer' && isFree(tab.url) && (tab.asked !== undefined || read(String(message.text)).length)) { toChat({ question: questionOf(String(message.question ?? '')).slice(0, 20_000) || tab.asked || 'Asked Duck.ai', text: String(message.text).slice(0, 200_000), size: Number(message.size) || 0 }); tab.post({ type: 'told', text: 'Put in the chat' }); break; }
+					toChat({ text: `${{ selection: 'From', answer: 'An answer from', page: message.ai ? 'A chat on' : 'The page' }[message.what]} ${message.ai ? 'Duck.ai' : message.url}:\n\n${String(message.text).slice(0, 60_000)}\n` }); tab.post({ type: 'told', text: 'Added to the chat' }); break;
+				case 'format': freeAi({ about: { request: '' } }); break;
 				case 'image': tell(async () => { toChat({ picture: await picture(message) }); return 'Added to the chat'; }); break;
 				case 'saveImage': tell(() => savePicture(message)); break;
 				case 'file': tell(() => sendFile(String(message.path))); break;
@@ -235,9 +257,9 @@ function createBrowser(context, { app, kill, toChat }) {
 
 	const command = name => last?.panel.active && last.post({ type: 'command', name });
 	return {
-		open, use, command, freeAi, newTab: () => newTab(undefined, false).home(true),
+		open, use, command, freeAi, freeOver, newTab: () => newTab(undefined, false).home(true),
 		visible: () => [...tabs].find(({ panel }) => panel.visible)?.panel,
 		dispose: () => { for (const { panel } of [...tabs]) panel.dispose(); },
 	};
 }
-module.exports = { createBrowser, toUrl, isLocal, siteOf, fenced };
+module.exports = { createBrowser, toUrl, isLocal, siteOf };

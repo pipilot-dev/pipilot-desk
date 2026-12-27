@@ -17,6 +17,7 @@ import { usage } from './plan.mjs';
 import { LOCKED_SETTING, ideTools } from './ide-tool.mjs';
 import { previewServer } from './preview-tool.mjs';
 import { computerTool } from './computer-tool.mjs';
+import { FreeModel } from './free-model.mjs';
 import { ADDENDUM as CLOUD_ADDENDUM, carryOn, saved, savedLength, useRunToken } from './cloud-run.mjs';
 
 const cwd = process.argv[2];
@@ -41,6 +42,8 @@ const SPARE_LLM = `${API_ROOT}/api/llm/v1/chat/completions`;
 let spareUntil = 0;
 globalThis.pipilotModelFetch = async (url, init) => {
 	if (cloud) return fetch(url, init);
+	// Only the chat's own calls: an edit of selected code beside it stays PiPilot's.
+	if (onFree && init.headers?.['x-pp-turn'] === turnId) return free.answer(JSON.parse(init.body));
 	if (Date.now() > spareUntil) {
 		const response = await fetch(url, init).catch(error => { if (init.signal?.aborted) throw error; return error; });
 		if (response instanceof Response && response.status !== 401 && response.status < 500) return readable(response);
@@ -68,7 +71,7 @@ function why(error) {
 	const text = String(error?.message ?? error);
 	process.stderr.write(`The prompt failed: ${text.slice(0, 1000)}\n`);
 	if (/model.*(chain|failed)|providers? failed|overloaded|\b50\d\b/i.test(text)) return "PiPilot's models are not answering right now. Your project and your sign-in are fine. Try again in a moment, or choose another model.";
-	if (/\b(402|429)\b|rate.?limit/i.test(text)) return 'You have reached the limit of your plan for today. It starts again at midnight UTC. Until then, Free AI in the browser can help.';
+	if (/\b(402|429)\b|rate.?limit/i.test(text)) return 'You have reached the limit of your plan for today. It starts again at midnight UTC. Until then you can ask Free AI, and bring its answer back here.';
 	if (/\b401\b|unauthor/i.test(text)) return 'PiPilot did not accept your sign-in. Choose "Sign Out" from Show All Commands, then sign in again.';
 	if (/\b403\b/.test(text)) return 'Your plan does not include this.';
 	if (/fetch failed|network|socket|ECONN|ENOTFOUND|unable to connect/i.test(text)) return 'PiPilot could not be reached. Check your internet connection and try again.';
@@ -150,10 +153,13 @@ let token = '';
 // makes, exactly as for the web builder. Without it each call would arrive with nothing tying it to the prompt.
 let turnId = '';
 let turnSent = true;
+/** The conversation with the free AI in the browser, and whether it answers now in place of PiPilot's models. */
+let free;
+let onFree = false;
 const modelHeaders = { 'x-pp-sdk': '1', get 'x-pp-turn'() { turnSent = true; return turnId; } };
 let plan = null;
 let chargedSincePlan = 0;
-function newTurn(id = crypto.randomUUID()) { turnId = id; turnSent = false; chargedSincePlan++; keep(); }
+function newTurn(id = crypto.randomUUID()) { turnId = id; turnSent = false; if (!onFree) chargedSincePlan++; keep(); }
 /** In the cloud, what a restart needs. */
 const taken = new Set();
 let current;
@@ -182,7 +188,7 @@ class PromptQueue extends MessageQueue {
 	}
 }
 let queue = new PromptQueue();
-const promptsLeft = () => !plan || plan.premiumLimit === undefined || plan.premiumLimit < 0 || plan.standardLimit < 0 ? Infinity
+const promptsLeft = () => onFree || !plan || plan.premiumLimit === undefined || plan.premiumLimit < 0 || plan.standardLimit < 0 ? Infinity
 	: Math.max(0, plan.premiumLimit - plan.premiumUsed) + Math.max(0, plan.standardLimit - plan.standardUsed) - chargedSincePlan;
 async function showUsage() {
 	// The run's token reaches the model and nothing else.
@@ -263,6 +269,16 @@ function refreshTools() {
 	createAgent(true);
 }
 
+/** A prompt that was refused is in the saved chat: asked again of the free AI, it must not be there twice. */
+async function askedAgain({ text, replaces = text }) {
+	const transcript = sessionId ? [...await store.load(sessionId) ?? []] : [];
+	const last = transcript.at(-1);
+	if (last?.role !== 'user' || !replay([last]).some(event => event.text === replaces)) return;
+	await store.save(sessionId, transcript.slice(0, -1));
+	agent?.abort();
+	createAgent(transcript.length > 1);
+}
+
 /** `turn`: the id the prompt is already charged under, when this carries on with one. */
 async function run(prompt, turn) {
 	refreshTools();
@@ -270,13 +286,20 @@ async function run(prompt, turn) {
 	mode = prompt.mode;
 	// Saved before anything is said about it: a restart must not lose the prompt or charge it again.
 	nowOn(prompt);
+	onFree = !!prompt.free;
 	newTurn(turn);
 	send({ type: 'busy', busy: true });
 	if (prompt.id !== undefined) send({ type: 'delivered', id: prompt.id });
 	if (!prompt.hidden && !prompt.again) send(shown(prompt));
 	try {
 		token = (await currentSession()).access_token;
+		if (onFree) await askedAgain(prompt);
 		if (!agent) createAgent(false);
+		if (prompt.free) {
+			free ??= new FreeModel({ cwd, ask: message => ask({ type: 'freeTurn', ...message }) });
+			free.compactAt = prompt.free.compactAt ?? free.compactAt;
+			free.primed = prompt.free.answer;
+		}
 		const current = agent;
 		let said = false;
 		for await (const event of current.run(contentOf(prompt))) {
@@ -344,12 +367,12 @@ function replay(transcript) {
 
 const handlers = {
 	account,
-	prompt: async ({ id, text, images, mode: chosen }) => {
+	prompt: async ({ id, text, images, mode: chosen, free, replaces, again }) => {
 		if (cloud) await started;
 		// Sent again because it was not certain that it came.
 		if (id !== undefined && taken.has(id)) return;
 		if (id !== undefined) taken.add(id);
-		const prompt = { id, text, images: images ?? [], mode: Object.hasOwn(MODES, chosen) ? chosen : 'agent' };
+		const prompt = { id, text, images: images ?? [], mode: Object.hasOwn(MODES, chosen) ? chosen : 'agent', free, replaces, again };
 		if (!running) return run(prompt);
 		// Refused here because the server's refusal would end the run that is under way.
 		if (promptsLeft() - queue.size <= 0) { send({ type: 'returned', texts: [text] }); send({ type: 'notice', text: 'You have no prompts left today for another message. The current work continues.' }); return; }
@@ -406,6 +429,12 @@ const handlers = {
 	},
 	inlineEdit,
 	cancelInlineEdit: ({ id }) => inlineEdits.get(id)?.abort(),
+	/** An answer the person brought from the free AI in the browser, to something they asked there: the agent goes on from it. */
+	freeAnswer: ({ question, text, size, ...more }) => {
+		if (cloud) return;
+		if (running) { send({ type: 'notice', text: 'PiPilot is working. Bring the answer once it is done.' }); return; }
+		return handlers.prompt({ ...more, text: question, free: { answer: { text, size } } });
+	},
 	stop: () => {
 		for (const resolve of waiting.values()) resolve(undefined);
 		waiting.clear();
@@ -427,7 +456,7 @@ const handlers = {
 		toolsChanged = true;
 		if (!running) refreshTools();
 	},
-	newChat: () => { handlers.stop(); agent = undefined; sessionId = undefined; allowed.clear(); allowedApps.clear(); },
+	newChat: () => { handlers.stop(); agent = undefined; free = undefined; sessionId = undefined; allowed.clear(); allowedApps.clear(); },
 	sessions: async () => send({ type: 'sessions', sessions: (await store.list()).filter(row => row.cwd === cwd).slice(0, 30).map(({ sessionId: id, title, updatedAt }) => ({ id, title: titleOf(title), updatedAt })) }),
 	open: async ({ id }) => {
 		handlers.newChat();

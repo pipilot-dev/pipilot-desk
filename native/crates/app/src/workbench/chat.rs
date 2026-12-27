@@ -139,6 +139,12 @@ pub(super) struct Chat {
     search: Field,
     mode: Mode,
     pictures: Vec<Picture>,
+    /// Other files that go along: PDFs, documents, code.
+    files: Vec<std::path::PathBuf>,
+    /// Messages go to the free AI in the browser, not to PiPilot's own models.
+    free_ai: bool,
+    /// While the person speaks.
+    listening: Option<crate::dictation::Listening>,
     menu: Option<Menu>,
     /// The menu that the press under way closed: the same press on its button does not open it again.
     just_closed: Option<MenuKind>,
@@ -195,6 +201,9 @@ impl Chat {
             search: Field::new(cx),
             mode: Mode::Agent,
             pictures: Vec::new(),
+            files: Vec::new(),
+            free_ai: false,
+            listening: None,
             menu: None,
             just_closed: None,
             history: false,
@@ -285,7 +294,12 @@ impl Chat {
             "taken" => {
                 self.message.clear();
                 self.pictures.clear();
+                self.files.clear();
                 self.saving = None;
+            }
+            "attach" => {
+                let paths: Vec<_> = list_of(&message["paths"]).map(|path| text(path).into()).collect();
+                self.take_paths(&paths, cx);
             }
             "showHistory" => self.show_history(cx),
             "computerUse" => self.facts.computer = message["value"] == true,
@@ -429,7 +443,7 @@ impl Chat {
     }
 
     fn written(&self) -> bool {
-        !self.message.input.value.trim().is_empty() || !self.pictures.is_empty()
+        !self.message.input.value.trim().is_empty() || !self.pictures.is_empty() || !self.files.is_empty()
     }
 
     fn images(&self) -> Vec<Value> {
@@ -438,7 +452,7 @@ impl Chat {
 
     /// What is written goes along, and stays here until the extension says it was taken.
     fn go_to_cloud(&self, cx: &mut Context<Self>) {
-        self.post(json!({ "type": "cloudStart", "text": self.message.input.value, "mode": self.mode.id(), "images": self.images() }), cx);
+        self.post(json!({ "type": "cloudStart", "text": self.message.input.value, "mode": self.mode.id(), "images": self.images(), "files": self.files }), cx);
     }
 
     fn in_cloud(&self) -> bool {
@@ -447,7 +461,54 @@ impl Chat {
 
     fn send(&self, words: &str, cx: &mut Context<Self>) {
         let images = self.images();
-        self.post(json!({ "type": "prompt", "text": words, "mode": self.mode.id(), "images": images }), cx);
+        self.post(json!({ "type": "prompt", "text": words, "mode": self.mode.id(), "images": images, "files": self.files }), cx);
+    }
+
+    /// The message waits in the free AI's box in the browser, for the person to send there.
+    fn ask_free_ai(&self, words: &str, cx: &mut Context<Self>) {
+        self.post(json!({ "type": "freeAi", "text": words, "mode": self.mode.id(), "images": self.images(), "files": self.files }), cx);
+    }
+
+    /// Starts to listen to the person, or stops.
+    fn dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.listening.take().is_some() {
+            return cx.notify();
+        }
+        window.focus(&self.message.focus.clone(), cx);
+        cx.spawn(async move |chat, cx| {
+            use futures::StreamExt as _;
+            let (heard, mut hears) = futures::channel::mpsc::unbounded();
+            // After this press: macOS asks the focused text box for its text at once.
+            let started = chat.update(cx, |chat, cx| {
+                chat.listening = crate::dictation::start(move |what| {
+                    let _ = heard.unbounded_send(what);
+                });
+                cx.notify();
+            });
+            while let (Ok(()), Some(what)) = (&started, hears.next().await) {
+                let _ = chat.update(cx, |chat, cx| chat.hear(what, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn hear(&mut self, what: crate::dictation::Heard, cx: &mut Context<Self>) {
+        match what {
+            crate::dictation::Heard::Words(words) => self.edit_field(FieldId::Message, cx, |field| {
+                let gap = field.before().chars().next_back().is_some_and(|c| !c.is_whitespace());
+                field.input.insert(None, &format!("{}{}", if gap { " " } else { "" }, words.trim()));
+            }),
+            crate::dictation::Heard::Over(trouble) => {
+                self.listening = None;
+                if let Some(trouble) = trouble {
+                    self.receive(&json!({ "type": "notice", "text": trouble.words }), cx);
+                    if let Some(page) = trouble.settings {
+                        cx.open_url(page);
+                    }
+                }
+            }
+        }
+        cx.notify();
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -456,9 +517,21 @@ impl Chat {
         }
         self.menu = None;
         let words = self.message.input.value.trim();
-        self.send(if words.is_empty() { "Look at this image." } else { words }, cx);
+        let words = match (words.is_empty(), self.files.is_empty()) {
+            (false, _) => words,
+            (true, false) => "Look at what I attached.",
+            (true, true) => "Look at this image.",
+        };
+        // In the cloud the model there answers.
+        if self.free_ai && !self.in_cloud() {
+            self.ask_free_ai(words, cx);
+        } else {
+            self.send(words, cx);
+        }
+        self.listening = None;
         self.message.clear();
         self.pictures.clear();
+        self.files.clear();
         self.saving = None;
         self.list.set_follow_mode(FollowMode::Tail);
         cx.notify();

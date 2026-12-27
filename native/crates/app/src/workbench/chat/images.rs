@@ -1,4 +1,5 @@
-//! Images for the agent: pasted, dropped, picked or sent by the browser tab, made small enough for the model.
+//! What goes along with a message: images, pasted, dropped, picked or sent by the browser tab and made small enough for the
+//! model, and other files by their paths.
 
 use std::io::Cursor;
 use std::path::Path;
@@ -11,6 +12,7 @@ use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage, codecs::jpeg::Jpe
 use super::Chat;
 
 const MOST: usize = 5;
+const MOST_FILES: usize = 10;
 /// The longest side the model looks at.
 const SIDE: u32 = 1568;
 /// Nobody means to send more than this, and decoding it would take long.
@@ -80,7 +82,15 @@ impl Chat {
                 cx,
             );
         }
-        !images.is_empty()
+        let mut taken = !images.is_empty();
+        for path in paths.iter().filter(|path| !is_image(path) && path.is_file()) {
+            if self.files.len() < MOST_FILES && !self.files.contains(path) {
+                self.files.push(path.clone());
+            }
+            taken = true;
+        }
+        cx.notify();
+        taken
     }
 
     /// The images of what is pasted; false when it has none.

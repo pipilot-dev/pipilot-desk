@@ -31,6 +31,7 @@ mod decorations;
 mod contextkey;
 mod debug;
 mod default_settings;
+mod dictation;
 mod diff_editor;
 mod dialog;
 mod file_dialog;

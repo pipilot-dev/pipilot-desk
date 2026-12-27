@@ -35,6 +35,10 @@ const edits: [RegExp, string, string][] = [
 	[/PiPilotAgent\.js$/, "else if (e.type === 'result') {", "else if (e.type === 'result') {\n                        if (e.is_error) this.push({ type: 'error', error: new Error([].concat(e.errors ?? 'The answer stopped early.').join('\\n')) });"],
 	[/PiPilotAgent\.js$/, 'new Error(explain(err))', 'err instanceof Error ? err : new Error(String(err))'],
 	[/llm[/\\]openai\.js$/, 'await fetch(`${baseUrl}/chat/completions`,', 'await (globalThis.pipilotModelFetch ?? fetch)(`${baseUrl}/chat/completions`,'],
+	// Shared with the extension, which is CommonJS. In the cloud the engine runs in Node, where Bun's require is missing.
+	[/pipilot[/\\]free-ai\.js$/, "const fs = require('node:fs');", "import fs from 'node:fs';"],
+	[/pipilot[/\\]free-ai\.js$/, "const path = require('node:path');", "import path from 'node:path';"],
+	[/pipilot[/\\]free-ai\.js$/, 'module.exports =', 'export default'],
 	// An error the server sends inside an answer that began well, which the client skipped.
 	[/llm[/\\]openai\.js$/, 'const choice = chunk.choices?.[0];', "if (chunk.error) throw noRetry(new Error(`LLM request failed: ${chunk.error.message ?? JSON.stringify(chunk.error)}`));\n                        const choice = chunk.choices?.[0];"],
 ];
@@ -47,7 +51,7 @@ const result = await Bun.build({
 	plugins: [{
 		name: 'ide-options',
 		setup(builder) {
-			builder.onLoad({ filter: /(PiPilotAgent|[/\\]mcp[/\\]client|anyclaude-sdk[/\\]dist[/\\]agent|cli[/\\]dist[/\\](session|oauth|browser|config)|llm[/\\]openai)\.js$/ }, async args => {
+			builder.onLoad({ filter: /(PiPilotAgent|[/\\]mcp[/\\]client|anyclaude-sdk[/\\]dist[/\\]agent|cli[/\\]dist[/\\](session|oauth|browser|config)|llm[/\\]openai|pipilot[/\\]free-ai)\.js$/ }, async args => {
 				let contents = await Bun.file(args.path).text();
 				for (const [, from, to] of edits.filter(([file]) => file.test(args.path))) {
 					if (contents.split(from).length !== 2) throw new Error(`${args.path}: expected once: ${from}`);

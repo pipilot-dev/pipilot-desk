@@ -79,6 +79,11 @@ Send-Keys '{ENTER}' 8
 Save-Screen 'download'
 Send-Keys '^%i' 15
 Save-Screen 'free-ai'
+# The microphone in the chat: this machine has none, so the chat says what is missing.
+$area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+[Win]::Click($area.Right - 92, $area.Bottom - 97)
+Start-Sleep 6
+Save-Screen 'speak'
 # The button that gives the chat the whole window, second from the right in its title.
 $right = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Right
 foreach ($name in 'maximized', 'restored') {

@@ -461,6 +461,10 @@ impl Chat {
         if plans {
             row = row.child(self.ink.primary(("plans", index), "See plans").child("See plans").on_click(cx.listener(|chat, _, _, cx| chat.open_page("https://pipilot.dev/pricing", cx))));
         }
+        // The models cannot answer now: the one in the browser can, and its answer comes back into this conversation.
+        if let Some(prompt) = again.clone().filter(|_| plans || text.contains("not answering")) {
+            row = row.child(self.ink.quiet(("free-ai", index), "Ask Free AI").child(icon("spark", 15., self.ink.ember)).child("Ask Free AI").on_click(cx.listener(move |chat, _, _, cx| chat.post(json!({ "type": "freeAi", "text": prompt }), cx))));
+        }
         if let Some(again) = again {
             row = row.child(self.ink.quiet(("again", index), "Edit and try again").child("Edit and try again").on_click(cx.listener(move |chat, _, _, cx| chat.set_message(again.clone(), cx))));
         }

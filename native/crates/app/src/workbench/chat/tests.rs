@@ -426,3 +426,30 @@ fn links_open_on_a_click(cx: &mut TestAppContext) {
     assert_eq!(opened().len(), 1);
     chat.read_with(cx, |chat, _| assert!(!chat.selection.text().is_empty()));
 }
+
+#[gpui::test]
+fn files_go_along_and_free_ai_gets_the_message(cx: &mut TestAppContext) {
+    let (_, chat, sent, cx) = open(cx);
+    let file = std::env::temp_dir().join("pipilot brief.pdf");
+    std::fs::write(&file, "%PDF-1.7").unwrap();
+    let attach = json!({ "type": "attach", "paths": [file, file, std::env::temp_dir()] });
+    tell(&chat, &[attach.clone()], cx);
+    chat.update(cx, |chat, cx| {
+        assert_eq!(chat.files, [file.clone()], "once, and no folder");
+        chat.submit(cx);
+        assert!(chat.files.is_empty());
+    });
+    let last = sent.borrow().last().cloned().unwrap();
+    assert_eq!((&last["type"], &last["text"], &last["files"]), (&json!("prompt"), &json!("Look at what I attached."), &json!([file])));
+    tell(&chat, &[attach], cx);
+    chat.update(cx, |chat, cx| {
+        chat.free_ai = true;
+        // What is heard goes in at the cursor, with a space before it.
+        chat.set_message("Build".into(), cx);
+        chat.hear(crate::dictation::Heard::Words(" a shop ".into()), cx);
+        chat.submit(cx);
+    });
+    let last = sent.borrow().iter().rfind(|message| message["type"] != "draft").cloned().unwrap();
+    assert_eq!((&last["type"], &last["text"], &last["files"]), (&json!("freeAi"), &json!("Build a shop"), &json!([file])));
+    std::fs::remove_file(file).unwrap();
+}

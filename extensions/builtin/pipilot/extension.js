@@ -2,13 +2,16 @@
 const vscode = require('vscode');
 const cp = require('node:child_process');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
 const Changes = require('./changes.js');
 const ChatHost = require('./chat-host.js');
 const ide = require('./ide.js');
-const { fenced } = require('./browser.js');
+const documents = require('./documents.js');
+const { fenced } = require('./free-ai.js');
+const { pdf } = require('./pdf.js');
 const preview = require('./preview.js');
 const Computer = require('./computer.js');
 const Cloud = require('./cloud.js');
@@ -19,7 +22,7 @@ const LOCAL = new Set(['user', 'text', 'tool', 'toolResult', 'permission', 'ques
 exports.activate = context => {
 	const output = vscode.window.createOutputChannel('PiPilot');
 	preview.setOutput(output);
-	const browser = preview.setUp(context, async ({ text, picture }) => { await showChat(); post(picture ? { type: 'image', url: picture } : { type: 'quote', text }); });
+	const browser = preview.setUp(context, async ({ text, picture, question, size }) => { await showChat(); if (question !== undefined && !cloud.attached) freeAnswer(question, text, size); else post(picture ? { type: 'image', url: picture } : { type: 'quote', text }); });
 	const root = vscode.workspace.workspaceFolders?.find(folder => folder.uri.scheme === 'file')?.uri.fsPath;
 	// Not for a home or root folder: recording those would read the whole disk.
 	const changes = root && root !== os.homedir() && path.dirname(root) !== root ? new Changes(root, context.globalStorageUri.fsPath) : undefined;
@@ -29,7 +32,11 @@ exports.activate = context => {
 	let busy = false;
 	let engine;
 	let tab;
-	const chat = new ChatHost(fromChat);
+	const chat = new ChatHost((message, view) => fromChat(message, view).catch(error => {
+		output.appendLine(`${message.type}: ${error.stack}`);
+		// A message must not vanish without a word.
+		post({ type: 'error', text: `That did not work: ${error.message}` });
+	}));
 	const post = message => chat.post(message);
 	const showChat = () => tab ? tab.reveal(undefined, false) : vscode.commands.executeCommand('pipilot.chat.focus');
 	// The preview that the chat's tab covered to ask something: it comes back once that is answered.
@@ -44,6 +51,15 @@ exports.activate = context => {
 		openChat: id => new Promise(resolve => { chat.reset(); if (!id) { send({ type: 'newChat' }); resolve(); return; } opened = resolve; setTimeout(resolve, 5000); send({ type: 'open', id }); }),
 	});
 	let side;
+	/** The agent's question to the free AI that waits for its answer, and what goes along with the next one. */
+	let freeTurn, freeFiles = { attach: [], attached: [] };
+	const compactAt = () => vscode.workspace.getConfiguration('pipilot').get('freeAi.compactAt');
+	/** An answer from the free AI: for the agent that waits for it, or the beginning of its work. */
+	function freeAnswer(question, text, size) {
+		if (freeTurn !== undefined) { send({ type: 'answer', id: freeTurn, value: { text, size } }); freeTurn = undefined; return; }
+		if (!root || !vscode.workspace.isTrusted) { post({ type: 'quote', text }); return; }
+		send({ type: 'freeAnswer', question, text, size, mode: 'agent' });
+	}
 	const showComputer = () => post({ type: 'computerUse', value: computer.on });
 
 	function send(message) {
@@ -130,12 +146,23 @@ exports.activate = context => {
 			send({ type: 'answer', id: message.id, value });
 			return;
 		}
+		if (message.type === 'freeTurn') {
+			freeTurn = message.id;
+			if (message.first && !message.again) post({ type: 'notice', text: 'Your request is in Duck.ai’s message box, with your project’s details. Press Enter there to send it. PiPilot does the work and prepares each next message.' });
+			const { attach, attached } = freeFiles;
+			freeFiles = { attach: [], attached: [] };
+			attach.push(...message.images.map(({ type, data }, index) => ({ name: `picture-${index + 1}.${type.split('/')[1]}`, type, data })));
+			for (const { name, text } of message.long) attach.push({ name, type: 'application/pdf', data: pdf(text).toString('base64') });
+			await browser.freeAi({ attach, auto: true, ...message.first ? { fresh: true, about: { ...message.about, attached } } : { text: message.text } });
+			return;
+		}
 		if (message.type === 'browser') { send({ type: 'answer', id: message.id, value: await browser.use(root, message.request) }); return; }
 		if (message.type === 'computer') { send({ type: 'answer', id: message.id, value: await computer.act(message.request) }); return; }
 		if (message.type === 'ide') { send({ type: 'answer', id: message.id, value: await ide(context, root, message.kind, message.input) }); return; }
 		if (message.type === 'inlineEdit') { inlineEdits.get(message.id)?.(message); inlineEdits.delete(message.id); return; }
 		if (message.type === 'busy') {
 			busy = message.busy;
+			if (!busy) { freeTurn = undefined; browser.freeOver(); }
 			if (!busy) { showChanges(); computer.end(); }
 			// Finished behind another tab: mark this one. A moment later, as the agent may have just switched tabs.
 			if (!busy) setTimeout(() => { if (tab && !busy && !tab.visible) tab.title = '● PiPilot'; }, 600);
@@ -183,12 +210,58 @@ exports.activate = context => {
 		return [...new Set([...open, ...all, ...folders])].map(file => ({ file, score: score(file) + (open.includes(file) ? 0.5 : 0) - file.length / 1000 })).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score).slice(0, 9).map(({ file }) => file);
 	}
 
-	async function pickImages(view) {
-		const picked = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Attach', filters: { Images: ['png', 'jpg', 'jpeg', 'webp', 'gif'] } });
-		for (const uri of picked ?? []) {
-			const type = { png: 'image/png', webp: 'image/webp', gif: 'image/gif' }[path.extname(uri.fsPath).slice(1).toLowerCase()] ?? 'image/jpeg';
-			view.webview.postMessage({ type: 'image', name: path.basename(uri.fsPath), url: `data:${type};base64,${Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('base64')}` });
+	async function pickFiles(view) {
+		const picked = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Attach', title: 'Attach Pictures, PDFs and Documents' });
+		if (picked?.length) view.webview.postMessage({ type: 'attach', paths: picked.map(uri => uri.fsPath) });
+	}
+	/** The files a message names, or undefined after the person was told which one cannot go; their message can be edited and sent again. */
+	function readFiles(files = [], message) {
+		try { return files.map(file => ({ file, ...documents.read(String(file)) })); } catch (error) { refuse(message, `${error.message}.`); return; }
+	}
+	const refuse = (text, why) => { post({ type: 'user', text: String(text), images: [], mode: 'agent' }); post({ type: 'error', text: why }); };
+	/** A message with its files: the agent here opens them itself, one in the cloud gets their text. */
+	function withFiles(text, files, away) {
+		const read = readFiles(files, text);
+		if (!read?.length) return read && text;
+		if (away) {
+			const none = read.find(({ text }) => text === undefined);
+			if (none) { refuse(text, `${none.name} cannot go to the cloud yet. Attach its text, or work on it here.`); return; }
+			return `${text}\n\n${read.map(({ name, text }) => `Attached ${name}:\n${fenced(text.slice(0, 60_000))}`).join('\n\n')}`;
 		}
+		return `${text}\n\n${read.map(({ file, name, text, office }) => {
+			if (!office) return `Attached: ${file}`;
+			const folder = path.join(context.globalStorageUri.fsPath, 'attached');
+			fs.mkdirSync(folder, { recursive: true });
+			const copy = path.join(folder, `${Date.now()}-${name}.txt`);
+			fs.writeFileSync(copy, text);
+			return `Attached: ${name}, its text is in ${copy}`;
+		}).join('\n')}`;
+	}
+	/** Messages as they were written, by what was sent: a refused one goes to the free AI with its files. */
+	const written = new Map();
+	/** A message for the free AI. The pictures and PDFs go in its file box, and the text of the others in the message. */
+	async function askFree(message) {
+		const { text, images = [], files } = written.get(message.text) ?? message;
+		const read = readFiles(files, text);
+		if (!read) return;
+		const attach = read.filter(({ type }) => type).map(({ name, type, picture, pdf: document }) => ({ name, type, data: (picture ?? document).toString('base64') }));
+		const attached = [];
+		for (const { name, text: words } of read.filter(({ text }) => text !== undefined)) {
+			// A long document goes in the file box, which takes only pictures and PDFs.
+			if (words.length <= 5000) attached.push({ name, text: words }); else { attach.push({ name: `${name}.pdf`, type: 'application/pdf', data: pdf(words).toString('base64') }); attached.push({ name, text: `The whole text is in the attached ${name}.pdf. It begins:\n${words.slice(0, 800)}` }); }
+		}
+		// Without a project there is nothing to work on: it is a chat there.
+		if (!root || !vscode.workspace.isTrusted) { browser.freeAi({ about: { request: String(text), attached }, attach }); return; }
+		freeFiles = { attach, attached };
+		await prompt({ text: String(text), images, mode: message.mode, free: { compactAt: compactAt() }, replaces: message.text, again: chat.story.findLast(({ type }) => type === 'user' || type === 'text')?.text === message.text });
+	}
+	/** Gives the agent a prompt, for whichever model. */
+	async function prompt(message) {
+		chat.draft = { text: '', mode: message.mode };
+		// The agent reads files from disk: unsaved edits would be lost or overwritten.
+		await vscode.workspace.saveAll(false);
+		if (!busy) await changes?.begin().catch(error => output.appendLine(`Changes: ${error.message}`));
+		send({ type: 'prompt', ...message });
 	}
 
 	async function insertCode(text) {
@@ -205,9 +278,10 @@ exports.activate = context => {
 	};
 
 	async function fromChat(message, view) {
+		if (message.type === 'freeAi') { await askFree(message); return; }
 		if (cloud.attached) {
 			switch (message.type) {
-				case 'prompt': chat.draft = { text: '', mode: message.mode }; cloud.send({ type: 'prompt', text: String(message.text), images: message.images, mode: message.mode }); return;
+				case 'prompt': { const text = withFiles(String(message.text), message.files, true); if (text === undefined) return; chat.draft = { text: '', mode: message.mode }; cloud.send({ type: 'prompt', text, images: message.images, mode: message.mode }); return; }
 				case 'answer': post({ type: 'answered', id: message.id, value: message.value }); cloud.send({ type: 'answer', id: message.id, value: message.value }); return;
 				case 'stop': case 'unqueue': cloud.send(message); return;
 				// The agent there names files by their place in the sandbox.
@@ -224,7 +298,7 @@ exports.activate = context => {
 				break;
 			case 'draft': chat.draft = { text: String(message.text), mode: message.mode }; break;
 			case 'files': view.webview.postMessage({ type: 'files', query: message.query, files: await findFiles(String(message.query)) }); break;
-			case 'pickImages': await pickImages(view); break;
+			case 'pickImages': await pickFiles(view); break;
 			case 'addSelection': {
 				const text = selection();
 				if (text) view.webview.postMessage({ type: 'quote', text });
@@ -242,20 +316,20 @@ exports.activate = context => {
 			}
 			case 'autoApprove': vscode.workspace.getConfiguration('pipilot').update('autoApprove', message.value === true, vscode.ConfigurationTarget.Global); break;
 			case 'computerUse': vscode.workspace.getConfiguration('pipilot').update('computerUse', message.value === true, vscode.ConfigurationTarget.Global); break;
-			case 'prompt':
-				chat.draft = { text: '', mode: message.mode };
-				// The agent reads files from disk: unsaved edits would be lost or overwritten.
-				await vscode.workspace.saveAll(false);
-				if (!busy) await changes?.begin().catch(error => output.appendLine(`Changes: ${error.message}`));
-				send({ type: 'prompt', text: String(message.text), images: message.images, mode: message.mode });
+			case 'prompt': {
+				const text = withFiles(String(message.text), message.files);
+				if (text === undefined) break;
+				if (message.files?.length || message.images?.length) written.set(text, message);
+				await prompt({ text, images: message.images, mode: message.mode });
 				break;
+			}
 			case 'answer': post({ type: 'answered', id: message.id, value: message.value }); send(message); covered?.reveal(); covered = undefined; break;
 			// One tab per file: the native workbench has no multi-file diff.
 			case 'reviewAll': for (const entry of (changes?.files ?? []).slice(0, 12)) await reviewFile(entry); break;
 			case 'reviewFile': await reviewFile(changes?.files?.find(({ path: file }) => file === message.path)); break;
 			case 'keepChanges': await changes.keep(); showChanges(); break;
 			case 'undoChanges': if (!busy) await undo(message.path); break;
-			case 'cloudStart': await cloud.start({ text: String(message.text ?? ''), images: message.images ?? [], mode: message.mode }); break;
+			case 'cloudStart': { const text = withFiles(String(message.text ?? ''), message.files, true); if (text !== undefined) await cloud.start({ text, images: message.images ?? [], mode: message.mode }); break; }
 			case 'cloudBack': await cloud.bringBack(); break;
 			case 'cloudOpen': if (cloud.run) await cloud.open(cloud.run); break;
 			case 'cloudDelete': await cloud.remove(); break;
@@ -299,7 +373,8 @@ exports.activate = context => {
 		vscode.commands.registerCommand('pipilot.freeAi.ask', () => {
 			const editor = vscode.window.activeTextEditor;
 			if (!editor || editor.selection.isEmpty) { browser.freeAi(); return; }
-			browser.freeAi({ text: `\n\n${path.basename(editor.document.uri.path)}:\n${fenced(editor.document.getText(editor.selection), editor.document.languageId)}` });
+const { selection: range, document } = editor;
+			browser.freeAi({ about: { request: '', selection: { name: vscode.workspace.asRelativePath(document.uri, false), from: range.start.line + 1, to: range.end.line + 1, text: document.getText(range), language: document.languageId } } });
 		}),
 		...['address', 'reload', 'find', 'back', 'forward', 'in', 'out', 'actual', 'tools', 'console', 'send'].map(name => vscode.commands.registerCommand(`pipilot.browser.${name}`, () => browser.command(name))),
 		vscode.commands.registerCommand('pipilot.phone', () => {

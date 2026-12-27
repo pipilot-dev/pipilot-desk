@@ -76,6 +76,8 @@
 			if (node.querySelector('p,pre,li,h1,h2,h3,h4,table')) return node;
 		}
 	}
+	/** What a message says, without the names of the buttons under it. */
+	const wordsOf = node => [...node.querySelectorAll('button')].reverse().map(button => button.innerText.trim()).reduce((text, name) => name && text.endsWith(name) ? text.slice(0, -name.length).trim() : text, node.innerText.trim());
 	const answers = () => [...document.querySelectorAll(ITS)].map(messageOf).filter(Boolean);
 	function conversation() {
 		const said = [...document.querySelectorAll('[data-copyairesponse]')].map(mark => [mark.matches(MINE) ? 'Me' : 'AI', messageOf(mark)]).filter(([, node]) => node);
@@ -184,12 +186,18 @@
 		/** What of this page can go to the chat now. */
 		look() {
 			const answer = answers().at(-1);
-			return { selection: short(chosen(), 60), answer: answer && short(answer.innerText, 60), chat: document.querySelectorAll('[data-copyairesponse]').length > 2, pictures: pictures().map(image => ({ src: image.currentSrc, thumb: thumb(image) })) };
+			return { selection: short(chosen(), 60), answer: answer && short(answer.innerText, 60), writing: [...document.querySelectorAll('button')].some(button => visible(button) && /^stop\b/i.test(clean(button.getAttribute('aria-label') || button.innerText))), stamp: answer && `${answers().length}:${answer.textContent.length}`, chat: document.querySelectorAll('[data-copyairesponse]').length > 2, pictures: pictures().map(image => ({ src: image.currentSrc, thumb: thumb(image) })) };
 		},
 		take({ what }) {
 			const answer = what === 'answer' && answers().at(-1);
 			const text = what === 'selection' ? chosen().trim() : what === 'answer' ? answer && written(answer) : conversation();
-			return text ? text.slice(0, 60_000) : null;
+			if (what === 'answer' && text) {
+				// What the person asked for it: the message before.
+				const all = [...document.querySelectorAll('[data-copyairesponse]')];
+				const asked = all.slice(0, all.indexOf(all.filter(mark => mark.matches(ITS) && messageOf(mark)).at(-1))).filter(mark => mark.matches(MINE)).map(messageOf).filter(Boolean).at(-1);
+				return { text: text.slice(0, 200_000), question: asked && wordsOf(asked), size: all.map(messageOf).reduce((sum, node) => sum + (node?.textContent.length ?? 0), 0) };
+			}
+			return text ? { text: text.slice(0, 60_000) } : null;
 		},
 		// Reading a picture can take a while: `grabbed` has it once it is there.
 		grab({ src }) {
@@ -206,11 +214,23 @@
 			button?.click();
 			return { done: !!button };
 		},
+		/** Files for the page's own file box come in parts, as base64. */
+		part({ index, start, data }) { store.parts ??= []; if (start) store.parts[index] = []; store.parts[index].push(data); },
+		attach({ files }) {
+			const box = [...document.querySelectorAll('input[type=file]')].find(node => !node.disabled && files.every(({ type }) => !node.accept || node.accept.split(',').some(one => one.trim() === type || one.trim() === `${type.split('/')[0]}/*`)));
+			if (!box) return { done: false };
+			const list = new DataTransfer();
+			for (const [index, { name, type }] of files.entries()) list.items.add(new File([Uint8Array.from(atob(store.parts[index].join('')), char => char.charCodeAt(0))], name, { type }));
+			store.parts = undefined;
+			box.files = list.files;
+			for (const type of ['input', 'change']) box.dispatchEvent(new Event(type, { bubbles: true }));
+			return { done: true };
+		},
 		/** Puts text in the page's message box, for the person to send. */
-		fill({ text }) {
+		fill({ text, first }) {
 			const box = [...document.querySelectorAll('textarea,[contenteditable=""],[contenteditable=true]')].find(node => !node.disabled && visible(node));
 			if (!box) return { done: false };
-			if (text) { actions.type({ ref: refOf(box), text: (box.value ?? '') + text }); box.scrollTop = box.scrollHeight; }
+			if (text) { actions.type({ ref: refOf(box), text: first ? text + (/^\[PiPilot/.test(box.value) ? '' : box.value ?? '') : (box.value ?? '') + text }); box.scrollTop = box.scrollHeight; }
 			return { done: true };
 		},
 	};

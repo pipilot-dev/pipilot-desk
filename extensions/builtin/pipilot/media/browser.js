@@ -150,14 +150,14 @@
 	const freeTiles = () => el('section', {}, el('h2', {}, 'Free AI'), el('div', { class: 'tiles' }, ...[['chat', 'chat', 'Chat', 'Ask anything'], ['image', 'image', 'Pictures', 'Describe one and get it'], ['voice', 'voice', 'Voice', 'Talk and listen']].map(([kind, picture, title, text]) => el('button', { onclick: () => host.postMessage({ type: 'freeAi', kind }) }, el('b', { class: 'ai' }, icon(picture, 18)), el('span', {}, el('strong', {}, title), el('small', {}, text))))), el('p', { class: 'note' }, 'Duck.ai, by DuckDuckGo. No account needed; its daily limits apply. Send any answer or picture to PiPilot from the bar under the page.'));
 
 	// --- the bar under the page: its text, pictures and saved files, on their way to PiPilot ---
-	let offering, file, said, saidUntil, around = {}, drawn = '', looking = false;
+	let offering, file, said, saidUntil, returns = false, newest, around = {}, drawn = '', looking = false;
 	/** Always there on the AI chat, and on other pages when asked for or when a file was saved. */
 	const trayShown = () => !!file || (mode === 'page' && (offering ?? FREE.test(state.url)));
 	const nameOf = path => path.split(/[\\/]/).at(-1);
 	function drawTray() {
 		const shown = trayShown();
 		share.setAttribute('aria-pressed', String(shown));
-		const key = shown && JSON.stringify([mode, file, said, around, FREE.test(state.url)]);
+		const key = shown && JSON.stringify([mode, file, said, around, returns, auto, FREE.test(state.url)]);
 		if (key === drawn) return;
 		drawn = key;
 		tray.hidden = !shown;
@@ -167,11 +167,12 @@
 		const { selection, answer, chat, pictures = [] } = page ? around : {};
 		const things = file ? [el('span', { class: 'saved' }, icon('file', 15), el('strong', {}, nameOf(file)), el('small', {}, `Saved in ${file.split(/[\\/]/).at(-2) || 'your files'}`)), chip('send', 'Send to PiPilot', '', () => host.postMessage({ type: 'file', path: file })), chip('outside', 'Show in folder', '', () => host.postMessage({ type: 'reveal', path: file }))] : [
 			selection && chip('text', 'Selection', selection, () => take('selection')),
-			answer && chip('spark', 'Last answer', answer, () => take('answer')),
+			answer && (returns && FREE.test(state.url) ? el('button', { class: 'chip primary', title: `Put this answer in the chat: ${answer}`, onclick: () => take('answer') }, icon('send', 15), el('strong', {}, 'Put answer in chat')) : chip('spark', 'Last answer', answer, () => take('answer'))),
 			...pictures.map(({ src, thumb }, index) => el('span', { class: 'picture', role: 'group', 'aria-label': `Picture ${index + 1}` }, el('button', { title: 'Send this picture to PiPilot', 'aria-label': `Send picture ${index + 1} to PiPilot`, onclick: () => grab(src, 'image') }, thumb ? el('img', { src: thumb, alt: '' }) : icon('image', 18)), el('button', { title: 'Save this picture in your project', 'aria-label': `Save picture ${index + 1} in your project`, onclick: () => grab(src, 'saveImage') }, icon('save', 14)))),
+			FREE.test(state.url) && !returns && el('button', { class: 'chip', title: 'Puts instructions, your list of files and the open file in the message box, so that its answers can change files here once you approve them', onclick: () => host.postMessage({ type: 'format' }) }, icon('file', 15), el('strong', {}, 'Let it edit my project')),
 			FREE.test(state.url) ? chat && chip('chat', 'Whole chat', '', () => take('page')) : chip('file', 'Page text', '', () => take('page')),
 		].filter(Boolean);
-		tray.replaceChildren(el('span', { class: 'label' }, file ? 'Downloaded' : 'Send to PiPilot'), el('div', { class: 'things' }, ...things, !things.length && el('small', {}, 'Answers and pictures from this chat show here. You can also select any text.')), el('span', { role: 'status' }, said), tool('close', 'Hide this bar', () => { if (file) file = undefined; else offering = false; drawTray(); }));
+		tray.replaceChildren(el('span', { class: 'label' }, file ? 'Downloaded' : 'Send to PiPilot'), el('div', { class: 'things' }, ...things, (!things.length || auto) && el('small', {}, returns ? `${returns === 'write' ? 'Write your request at the end of the message there, then press send.' : 'Your message is ready there: press Enter to send it.'} ${auto ? 'The answer comes back by itself.' : 'The answer comes back from here.'}` : 'Answers and pictures from this chat show here. You can also select any text.')), el('span', { role: 'status' }, said), tool('close', 'Hide this bar', () => { if (file) file = undefined; else offering = false; drawTray(); }));
 	}
 	function tell(text) { said = text; clearTimeout(saidUntil); saidUntil = setTimeout(() => { said = undefined; drawTray(); }, 4000); drawTray(); }
 	async function look() {
@@ -179,12 +180,14 @@
 		looking = true;
 		const value = (await inPage({ action: 'look' }))?.value;
 		looking = false;
-		around = value ?? {}; drawTray();
+		const { stamp, writing, ...rest } = value ?? {};
+		around = rest; drawTray(); newest = stamp; comeBack({ stamp, writing });
 	}
 	setInterval(look, 900);
 	async function take(what) {
-		const text = (await inPage({ action: 'take', what }))?.value;
-		if (text) host.postMessage({ type: 'text', what, text, url: state.url, ai: FREE.test(state.url) }); else tell('That is not on the page any more.');
+		if (what === 'answer') taken = newest;
+		const { text, question, size } = (await inPage({ action: 'take', what }))?.value ?? {};
+		if (text) host.postMessage({ type: 'text', what, text, question, size, url: state.url, ai: FREE.test(state.url) }); else tell('That is not on the page any more.');
 	}
 	async function grab(src, type) {
 		tell('Getting the picture…');
@@ -195,12 +198,30 @@
 		if (value?.data) host.postMessage({ type, data: value.data }); else if (/^https:/.test(src)) host.postMessage({ type, src }); else tell('This picture could not be read.');
 	}
 	/** Goes to a part of the AI chat, and puts the person's text in its box for them to send. */
-	async function useFree({ kind, text }) {
+	let auto = false, taken, seen, same = 0;
+	/** While the agent waits for the free AI, its finished answer goes to the chat by itself: one that is the same at three looks. */
+	function comeBack({ stamp, writing } = {}) {
+		same = stamp && stamp === seen && !writing ? same + 1 : 0;
+		seen = stamp;
+		if (!auto || !stamp || same < 2 || stamp.split(':')[0] === taken?.split(':')[0]) return;
+		auto = false;
+		take('answer');
+	}
+	/** Pictures and PDFs go in the page's own file box, in parts: they can be large. */
+	async function attach(files) {
+		for (const [index, { data }] of files.entries()) for (let at = 0; at < data.length; at += 400_000) await inPage({ action: 'part', index, start: !at, data: data.slice(at, at + 400_000) });
+		let done;
+		for (let tries = 0; tries < 10 && !done; tries++) { done = (await inPage({ action: 'attach', files: files.map(({ name, type }) => ({ name, type })) }))?.value?.done; if (!done) await new Promise(resolve => setTimeout(resolve, 400)); }
+		tell(done ? `Attached ${files.map(({ name }) => name).join(', ')}` : 'The page did not take your files. Attach them there yourself.');
+	}
+	async function useFree({ kind, text, back, fresh, files = [], auto: waits }) {
 		const names = { image: ['new image', 'create image'], voice: ['new voice chat', 'voice chat'] }[kind];
-		for (const until = Date.now() + 20_000; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 400))) {
+		const until = Date.now() + 20_000;
+		for (; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 400))) {
 			if (mode !== 'page' || !FREE.test(state.url)) continue;
-			const request = names ? { action: 'press', names } : { action: 'fill', text };
-			if ((await inPage(request))?.value?.done) { site('focus'); return; }
+			if (fresh) { if (!(await inPage({ action: 'press', names: ['new chat'] }))?.value?.done) continue; fresh = false; await new Promise(resolve => setTimeout(resolve, 800)); }
+			const request = names ? { action: 'press', names } : { action: 'fill', text, first: back };
+			if ((await inPage(request))?.value?.done) { if (files.length) await attach(files); taken = (await inPage({ action: 'look' }))?.value?.stamp; auto = !!waits; same = 0; site('focus'); return; }
 		}
 		if (text) tell('The page did not take your text. Copy it there yourself.');
 	}
@@ -294,8 +315,9 @@
 			show();
 		},
 		loaded() { lines.length = 0; around = {}; drawSoon(); },
-		free: message => useFree(message),
+		free(message) { if (message.back) { returns = message.text?.endsWith('\n') ? 'write' : 'send'; offering = undefined; drawTray(); } useFree(message); },
 		told: message => tell(message.text),
+		over() { auto = false; },
 		download(message) { if (message.path) { file = message.path; said = undefined; drawTray(); } else tell('The file could not be saved.'); },
 		console: message => log(message.level, message.text),
 		failed(message) { if (mode !== 'page') return; failedAt = message.url; say({ title: 'This page did not open', text: message.text, outside: web.test(message.url) && message.url }); },

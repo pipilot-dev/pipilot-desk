@@ -13,7 +13,7 @@ const used: string[] = [];
 /** What the toolbars were told, the last toolbar's own messages, and what reached the chat. */
 const posted: Message[] = [];
 let fromToolbar: (message: object) => void;
-const chat: { text?: string; picture?: string }[] = [];
+const chat: { text?: string; picture?: string; question?: string }[] = [];
 const project = mkdtempSync(join(tmpdir(), 'pipilot-browser-'));
 afterAll(() => rmSync(project, { recursive: true }));
 function panel() {
@@ -34,7 +34,7 @@ function panel() {
 	};
 }
 const stored = new Map<string, unknown>();
-mock.module('vscode', () => ({ default: {}, Uri: { file: String, joinPath: (...parts: unknown[]) => parts.join('/') }, ViewColumn: { Active: -1 }, window: { createWebviewPanel: panel }, env: {}, workspace: { workspaceFolders: [{ uri: { scheme: 'file', fsPath: project } }] } }));
+mock.module('vscode', () => ({ default: {}, Uri: { file: String, joinPath: (...parts: unknown[]) => parts.join('/') }, ViewColumn: { Active: -1 }, window: { createWebviewPanel: panel, visibleTextEditors: [] }, env: {}, workspace: { workspaceFolders: [{ uri: { scheme: 'file', fsPath: project } }], findFiles: async () => [], asRelativePath: String } }));
 const { createBrowser, toUrl, isLocal } = createRequire(import.meta.url)(join(root, 'extensions/builtin/pipilot/browser.js'));
 const browser = () => createBrowser({ globalState: { get: (key: string, or: unknown) => stored.get(key) ?? or, update: async (key: string, value: unknown) => { stored.set(key, value); } } }, { app: () => undefined, kill() {}, toChat: (what: object) => chat.push(what) });
 
@@ -86,11 +86,21 @@ test('Free AI opens once, and the text for it waits in its box', async () => {
 	freeAi({ kind: 'voice' });
 	await Bun.sleep(1);
 	expect(posted.filter(({ type }) => type === 'load').map(({ url }) => url)).toEqual(['https://duck.ai/chat']);
-	expect(posted.at(-1)).toEqual({ type: 'free', kind: 'voice', text: '' });
+	expect(posted.at(-1)).toEqual({ type: 'free', kind: 'voice', text: '', back: false, fresh: false, files: [], auto: false });
 	posted.length = 0;
 	freeAi({ text: 'my code' });
 	await Bun.sleep(1);
-	expect(posted).toEqual([{ type: 'free', kind: 'chat', text: 'my code' }]);
+	expect(posted).toEqual([{ type: 'free', kind: 'chat', text: 'my code', back: true, fresh: false, files: [], auto: false }]);
+	// The chat asked: the answer goes back under its question, and a later one under the question asked there.
+	posted.length = 0;
+	await freeAi({ about: { request: 'Fix the cart' } });
+	await Bun.sleep(1);
+	expect(posted[0].text).toStartWith('[PiPilot project format]\n');
+	expect(posted[0].text).toEndWith('MY REQUEST:\nFix the cart');
+	expect(await told({ type: 'text', what: 'answer', text: 'Sum the prices.', ai: true })).toBe('Put in the chat');
+	expect(chat).toEqual([{ question: 'Fix the cart', text: 'Sum the prices.', size: 0 }]);
+	await told({ type: 'text', what: 'answer', text: 'Use reduce.', question: '[PiPilot project format]\nYou are\n\nMY REQUEST:\nHow?', ai: true });
+	expect(chat).toEqual([{ question: 'How?', text: 'Use reduce.', size: 0 }]);
 });
 
 test('text and pictures of a page reach the chat, and nothing else passes as a picture', async () => {

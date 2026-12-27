@@ -68,6 +68,10 @@ security-framework = "3"
 same-file = "1"
 # GPUI's version, for the COM interfaces windows-sys lacks.
 windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Media_SpeechRecognition",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Networking_NetworkListManager",

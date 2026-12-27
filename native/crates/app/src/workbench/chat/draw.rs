@@ -62,19 +62,27 @@ impl Chat {
     pub(super) fn rows(&self, kind: MenuKind, query: &str) -> Vec<Row> {
         match kind {
             MenuKind::Mode => Mode::ALL.into_iter().map(|mode| row(mode_words(mode).0, mode.label(), mode_words(mode).1, self.mode == mode, act(move |chat, _, cx| chat.set_mode(mode, cx)))).collect(),
-            MenuKind::Tier => self
+            MenuKind::Tier => {
+                let free = row("globe", "Free AI", "Duck.ai in the browser", self.free_ai, act(|chat, _, cx| {
+                    chat.free_ai = true;
+                    cx.notify();
+                }));
+                self
                 .facts
                 .tiers
                 .iter()
                 .map(|id| {
                     let (label, hint, glyph) = tier(id);
                     let chosen = id.clone();
-                    row(glyph, label, hint, self.facts.tier == *id, act(move |chat, _, cx| {
+                    row(glyph, label, hint, !self.free_ai && self.facts.tier == *id, act(move |chat, _, cx| {
+                        chat.free_ai = false;
                         chat.facts.tier = chosen.clone();
                         chat.post(json!({ "type": "tier", "value": chosen }), cx);
                     }))
                 })
-                .collect(),
+                .chain([free])
+                .collect()
+            }
             MenuKind::Auto => vec![
                 row("shield", "Ask first", "You approve each edit and command", !self.facts.runs_freely, act(|chat, _, cx| chat.post(json!({ "type": "autoApprove", "value": false }), cx))),
                 row("bolt", "Run freely", "PiPilot works without stopping to ask", self.facts.runs_freely, act(|chat, _, cx| chat.post(json!({ "type": "autoApprove", "value": true }), cx))),
@@ -82,14 +90,14 @@ impl Chat {
             MenuKind::Add => {
                 let on = self.facts.computer;
                 let mut rows = vec![
-                    row("image", "Image", "Or paste one", false, act(|chat, _, cx| chat.post(json!({ "type": "pickImages" }), cx))),
+                    row("clip", "Image, PDF or document", "Or drop one here", false, act(|chat, _, cx| chat.post(json!({ "type": "pickImages" }), cx))),
                     row("at", "File or folder", "Or type @", false, act(|chat, _, cx| chat.edit_field(FieldId::Message, cx, |field| {
                         let gap = field.before().chars().next_back().is_some_and(|c| !c.is_whitespace());
                         field.input.insert(None, if gap { " @" } else { "@" });
                     }))),
                     row("code", "Selected code", "", false, act(|chat, _, cx| chat.post(json!({ "type": "addSelection" }), cx))),
                     row("phone", "Open a preview", "", false, act(|chat, _, cx| chat.command("pipilot.preview", cx))),
-                    row("spark", "Free AI", "In the browser, no account", false, act(|chat, _, cx| chat.command("pipilot.freeAi", cx))),
+                    row("spark", "Open Free AI", "Duck.ai, in the browser", false, act(|chat, _, cx| chat.command("pipilot.freeAi", cx))),
                     row("computer", "Computer use", if on { "On: click to turn off" } else { "Off: let PiPilot use other apps" }, on, act(move |chat, _, cx| chat.post(json!({ "type": "computerUse", "value": !on }), cx))),
                 ];
                 if self.can_go_to_cloud() {
@@ -301,7 +309,7 @@ impl Chat {
         };
         let focused = self.message.focus.is_focused(window);
         let (soft, faint, ember) = (self.ink.soft, self.ink.faint, self.ink.ember);
-        let (tier_name, ..) = tier(&self.facts.tier);
+        let tier_name = if self.free_ai { "Free AI".into() } else { tier(&self.facts.tier).0 };
         let free = self.facts.runs_freely;
         let menus = [MenuKind::Add, MenuKind::Mode, MenuKind::Tier, MenuKind::Auto].map(|kind| self.menu(&[kind], false, cx));
         let [add_menu, mode_menu, tier_menu, auto_menu] = menus;
@@ -340,6 +348,11 @@ impl Chat {
                     .on_click(cx.listener(|chat, _, window, cx| chat.toggle_menu(MenuKind::Auto, window, cx)))
             }))
             .child(div().flex_1())
+            .children(crate::dictation::AVAILABLE.then(|| {
+                let on = self.listening.is_some();
+                let label = if on { "Stop listening" } else { "Speak" };
+                self.ink.round("speak", "mic", 32., label).when(on, |button| button.bg(ember).text_color(self.ink.on_ember)).mr(px(4.)).on_click(cx.listener(|chat, _, window, cx| chat.dictate(window, cx)))
+            }))
             .child(self.send_button(cx));
         let edge = self.ink.edge;
         let pictures = (!self.pictures.is_empty()).then(|| {
@@ -369,6 +382,42 @@ impl Chat {
                     )
             }))
         });
+        let files = (!self.files.is_empty()).then(|| {
+            div().flex().flex_wrap().gap(px(7.)).px(px(6.)).pb(px(11.)).children(self.files.iter().enumerate().map(|(index, path)| {
+                let name: SharedString = path.file_name().unwrap_or_default().to_string_lossy().into_owned().into();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .h(px(32.))
+                    .max_w(px(240.))
+                    .pl(px(10.))
+                    .pr(px(5.))
+                    .rounded(px(10.))
+                    .bg(self.ink.lift)
+                    .text_size(px(13.))
+                    .text_color(self.ink.text)
+                    .child(icon("clip", 14., soft))
+                    .child(div().min_w_0().truncate().child(name.clone()))
+                    .child(
+                        self.ink
+                            .button(("remove-file", index), format!("Remove {name}"))
+                            .flex_none()
+                            .size(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .child(icon("close", 12., faint))
+                            .on_click(cx.listener(move |chat, _, _, cx| {
+                                if index < chat.files.len() {
+                                    chat.files.remove(index);
+                                }
+                                cx.notify();
+                            })),
+                    )
+            }))
+        });
         let tall = if self.roomy() && !self.story.has_turns() { 64. } else { 48. };
         let field = self.draw_field(FieldId::Message, hint, (f32::from(window.viewport_size().height) * 0.38).max(120.), window, cx);
         div()
@@ -390,6 +439,7 @@ impl Chat {
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(ember))
             .children(suggestions)
             .children(pictures)
+            .children(files)
             .child(div().min_h(px(tall)).px(px(7.)).child(field))
             .child(bar)
             .into_any_element()
