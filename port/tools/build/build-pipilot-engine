@@ -10,7 +10,7 @@ await Bun.$`bun install --frozen-lockfile --omit=optional --ignore-scripts --sil
 const edits: [RegExp, string, string][] = [
 	[/PiPilotAgent\.js$/, 'mcpServers: { ...mcp.servers, ', 'mcpServers: { ...mcp.servers, ...this.opts.mcpServers, '],
 	[/PiPilotAgent\.js$/, 'pipilot: pipilotTools(this.opts.cwd) },', '...(this.opts.accountTools ? { pipilot: pipilotTools(this.opts.cwd) } : {}) },'],
-	[/PiPilotAgent\.js$/, "headers: { 'x-pp-sdk': '1' },", "headers: this.opts.headers ?? { 'x-pp-sdk': '1' },"],
+	[/PiPilotAgent\.js$/, "headers: { 'x-pp-sdk': '1' },", "headers: this.opts.headers ?? { 'x-pp-sdk': '1' }, retry: { maxAttempts: 3 },"],
 	[/PiPilotAgent\.js$/, 'includePartialMessages: true,', 'includePartialMessages: true, messageQueue: this.opts.messageQueue,'],
 	[/PiPilotAgent\.js$/, "message: 'The user declined this action.'", "message: result?.message ?? 'The user declined this action.'"],
 	// The MCP client copies its headers once; ours change when the session is refreshed.
@@ -29,6 +29,14 @@ const edits: [RegExp, string, string][] = [
 	[/cli[/\\]dist[/\\]oauth\.js$/, 'aborted. Run `pipilot login` again.', 'aborted. Choose Sign in to try again.'],
 	// A system without xdg-open ends the agent otherwise; the chat shows the address either way.
 	[/cli[/\\]dist[/\\]browser\.js$/, "'xdg-open', [url], { stdio: 'ignore', detached: true })", "'xdg-open', [url], { stdio: 'ignore', detached: true }).on('error', () => {})"],
+	// The CLI still calls a model server the website left. This is the website's.
+	[/cli[/\\]dist[/\\]config\.js$/, 'https://pipilot-llm.pipilot-rpc.workers.dev', 'https://rpc.pipilot.dev/api/llm/v1'],
+	// A prompt that failed ended like one that was answered, with nothing said. main.mjs puts the reasons in plain words.
+	[/PiPilotAgent\.js$/, "else if (e.type === 'result') {", "else if (e.type === 'result') {\n                        if (e.is_error) this.push({ type: 'error', error: new Error([].concat(e.errors ?? 'The answer stopped early.').join('\\n')) });"],
+	[/PiPilotAgent\.js$/, 'new Error(explain(err))', 'err instanceof Error ? err : new Error(String(err))'],
+	[/llm[/\\]openai\.js$/, 'await fetch(`${baseUrl}/chat/completions`,', 'await (globalThis.pipilotModelFetch ?? fetch)(`${baseUrl}/chat/completions`,'],
+	// An error the server sends inside an answer that began well, which the client skipped.
+	[/llm[/\\]openai\.js$/, 'const choice = chunk.choices?.[0];', "if (chunk.error) throw noRetry(new Error(`LLM request failed: ${chunk.error.message ?? JSON.stringify(chunk.error)}`));\n                        const choice = chunk.choices?.[0];"],
 ];
 const result = await Bun.build({
 	entrypoints: [join(source, 'main.mjs')],
@@ -39,7 +47,7 @@ const result = await Bun.build({
 	plugins: [{
 		name: 'ide-options',
 		setup(builder) {
-			builder.onLoad({ filter: /(PiPilotAgent|[/\\]mcp[/\\]client|anyclaude-sdk[/\\]dist[/\\]agent|cli[/\\]dist[/\\](session|oauth|browser))\.js$/ }, async args => {
+			builder.onLoad({ filter: /(PiPilotAgent|[/\\]mcp[/\\]client|anyclaude-sdk[/\\]dist[/\\]agent|cli[/\\]dist[/\\](session|oauth|browser|config)|llm[/\\]openai)\.js$/ }, async args => {
 				let contents = await Bun.file(args.path).text();
 				for (const [, from, to] of edits.filter(([file]) => file.test(args.path))) {
 					if (contents.split(from).length !== 2) throw new Error(`${args.path}: expected once: ${from}`);

@@ -35,6 +35,46 @@ console.log = console.info = (...parts) => {
 	else process.stderr.write(`${line}\n`);
 };
 
+// The model server has a second address on the website. It takes over for a minute when the first cannot answer. The
+// prompt's id goes along, so it is charged once. A run in the cloud has its own address and a token only that one takes.
+const SPARE_LLM = `${API_ROOT}/api/llm/v1/chat/completions`;
+let spareUntil = 0;
+globalThis.pipilotModelFetch = async (url, init) => {
+	if (cloud) return fetch(url, init);
+	if (Date.now() > spareUntil) {
+		const response = await fetch(url, init).catch(error => { if (init.signal?.aborted) throw error; return error; });
+		if (response instanceof Response && response.status !== 401 && response.status < 500) return readable(response);
+		process.stderr.write(`The model server did not answer: ${response instanceof Response ? `${response.status} ${(await response.clone().text().catch(() => '')).slice(0, 500)}` : response.message}\n`);
+		const spare = await fetch(SPARE_LLM, init).catch(error => { if (init.signal?.aborted) throw error; });
+		if (!spare?.ok) { if (response instanceof Response) return response; throw response; }
+		spareUntil = Date.now() + 60_000;
+		return readable(spare);
+	}
+	const response = await fetch(SPARE_LLM, init);
+	if (!response.ok) spareUntil = 0;
+	return readable(response);
+};
+/** An answer in one piece, or an error in one, as the stream the client reads. */
+async function readable(response) {
+	if (!response.ok || !response.headers.get('content-type')?.includes('json')) return response;
+	const { error, choices, usage } = await response.json().catch(() => ({ error: { message: 'The answer could not be read.' } }));
+	const { message, finish_reason } = choices?.[0] ?? {};
+	return new Response(`data: ${JSON.stringify({ error, usage, choices: message && [{ delta: { content: message.content, tool_calls: message.tool_calls }, finish_reason }] })}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+}
+
+const EMPTY = 'PiPilot sent an empty answer. Send your message again, or choose another model.';
+/** Why a prompt failed, for the person. The server's own words go to the log. */
+function why(error) {
+	const text = String(error?.message ?? error);
+	process.stderr.write(`The prompt failed: ${text.slice(0, 1000)}\n`);
+	if (/model.*(chain|failed)|providers? failed|overloaded|\b50\d\b/i.test(text)) return "PiPilot's models are not answering right now. Your project and your sign-in are fine. Try again in a moment, or choose another model.";
+	if (/\b(402|429)\b|rate.?limit/i.test(text)) return 'You have reached the limit of your plan for today. It starts again at midnight UTC.';
+	if (/\b401\b|unauthor/i.test(text)) return 'PiPilot did not accept your sign-in. Choose "Sign Out" from Show All Commands, then sign in again.';
+	if (/\b403\b/.test(text)) return 'Your plan does not include this.';
+	if (/fetch failed|network|socket|ECONN|ENOTFOUND|unable to connect/i.test(text)) return 'PiPilot could not be reached. Check your internet connection and try again.';
+	return text;
+}
+
 const ADDENDUM = `
 
 ## You are inside PiPilot IDE
@@ -238,15 +278,18 @@ async function run(prompt, turn) {
 		token = (await currentSession()).access_token;
 		if (!agent) createAgent(false);
 		const current = agent;
+		let said = false;
 		for await (const event of current.run(contentOf(prompt))) {
 			if (current !== agent) break;
-			if (event.type === 'error') send({ type: 'error', text: event.error?.message ?? String(event.error) });
+			if (event.type === 'done' && !said) send({ type: 'error', text: EMPTY });
+			said = true;
+			if (event.type === 'error') send({ type: 'error', text: why(event.error) });
 			else if (event.type === 'tool_result') send({ type: 'toolResult', id: event.toolCallId, text: resultText(event.result.content).slice(0, 4000), isError: event.result.isError });
 			else if (event.type === 'tool_call') send({ type: 'tool', ...event.toolCall });
 			else if (event.type === 'text') send({ type: 'text', text: event.text });
 		}
 	} catch (error) {
-		send({ type: 'error', text: error.message });
+		send({ type: 'error', text: why(error) });
 	} finally {
 		running = false;
 		// Sent in the instant the agent finished: it becomes the next prompt.
@@ -272,7 +315,7 @@ async function inlineEdit({ id, instruction, path, language, before, selection, 
 		const session = await currentSession();
 		const turn = crypto.randomUUID();
 		chargedSincePlan++;
-		const client = createOpenAIClient({ baseUrl: LLM_BASE, apiKey: session.access_token, model: tier, headers: { 'x-pp-sdk': '1', 'x-pp-turn': turn } });
+		const client = createOpenAIClient({ baseUrl: LLM_BASE, apiKey: session.access_token, model: tier, headers: { 'x-pp-sdk': '1', 'x-pp-turn': turn }, retry: { maxAttempts: 3 } });
 		const { text } = await client.streamChat([
 			{ role: 'system', content: 'You edit code inside an editor. Reply with ONLY the code that replaces the text between <selection> tags: no explanation, no Markdown fence, no tags. Keep its indentation and style, and keep everything the instruction does not ask to change. The surrounding code is context, never repeat it.' },
 			{ role: 'user', content: `File: ${path} (${language})\n<before>${before}</before>\n<selection>${selection}</selection>\n<after>${after}</after>\n\nInstruction: ${instruction}` },
@@ -281,7 +324,7 @@ async function inlineEdit({ id, instruction, path, language, before, selection, 
 		send({ type: 'inlineEdit', id, text: text.replace(/^\s*```[^\n]*\n([\s\S]*?)\n?```\s*$/, '$1').replace(/^<selection>([\s\S]*)<\/selection>$/, '$1') });
 		showUsage().catch(() => {});
 	} catch (error) {
-		send({ type: 'inlineEdit', id, error: abort.signal.aborted ? 'cancelled' : /\b(402|429)\b/.test(error.message) ? "You've used today's prompts. They reset at midnight UTC." : error.message });
+		send({ type: 'inlineEdit', id, error: abort.signal.aborted ? 'cancelled' : why(error) });
 	} finally { inlineEdits.delete(id); }
 }
 
