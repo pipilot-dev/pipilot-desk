@@ -1,6 +1,6 @@
 name: Try on Windows
 
-# Opens a Windows build of an earlier Release run on a real Windows machine, loads websites in its browser tab and
+# Opens a Windows build of an earlier Release run on a real Windows machine, loads websites in its browser tab, maximizes the chat and
 # keeps pictures of the screen.
 on:
   workflow_dispatch:

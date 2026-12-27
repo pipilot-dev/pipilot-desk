@@ -18,6 +18,9 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr a, int x, int y, int cx, int cy, uint f);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+  public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(500); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
   public static string Name(IntPtr w) { var s = new StringBuilder(256); GetClassNameW(w, s, 256); return s.ToString(); }
   public static List<IntPtr> Children(IntPtr p) { var all = new List<IntPtr>(); EnumChildWindows(p, (w, l) => { all.Add(w); return true; }, IntPtr.Zero); return all; }
   public static string About(IntPtr w) { Rect r; GetWindowRect(w, out r); return string.Format("{0:x} in {1:x} {2} {3},{4} {5}x{6} {7}", (long)w, (long)GetParent(w), Name(w), r.L, r.T, r.R - r.L, r.B - r.T, IsWindowVisible(w) ? "shown" : "hidden"); }
@@ -68,6 +71,14 @@ foreach ($site in 'https://example.com', 'https://www.google.com') {
 	$name = ([uri]$site).Host
 	Save-Screen $name
 	$log += Write-Windows $name
+}
+# The button that gives the chat the whole window, second from the right in its title.
+$right = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Right
+foreach ($name in 'maximized', 'restored') {
+	[Win]::Click($right - 46, 52)
+	Start-Sleep 4
+	Save-Screen "chat-$name"
+	$log += Write-Windows "chat-$name"
 }
 $log | Tee-Object (Join-Path $Out 'windows.txt')
 if ($Raise) {
