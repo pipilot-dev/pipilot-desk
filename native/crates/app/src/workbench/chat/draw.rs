@@ -5,6 +5,8 @@ use std::rc::Rc;
 use gpui::{Anchor, AnyElement, Context, Div, ExternalPaths, FontWeight, MouseButton, SharedString, Stateful, Window, anchored, deferred, div, list, prelude::*, px, relative};
 use serde_json::{Value, json};
 
+use crate::workbench::editor_groups::DraggedTab;
+use crate::workbench::explorer_actions::DraggedItems;
 use super::field::FieldId;
 use super::ink::{DISPLAY, Logo, icon, logo, ring, wash};
 use super::markdown::Text;
@@ -1145,9 +1147,23 @@ impl Render for Chat {
                     cx.stop_propagation();
                 }
             }))
+            .on_drag_move(cx.listener(Self::dragged::<ExternalPaths>))
+            .on_drag_move(cx.listener(Self::dragged::<DraggedItems>))
             .on_drop(cx.listener(|chat, paths: &ExternalPaths, _, cx| {
+                cx.stop_propagation();
                 chat.take_paths(paths.paths(), cx);
             }))
+            .on_drop(cx.listener(|chat, items: &DraggedItems, _, cx| {
+                cx.stop_propagation();
+                chat.take_paths(&items.paths, cx);
+            }))
+            // Over the chat's own tab a dragged tab splits the editor, as over any other.
+            .when(!self.tab, |chat| {
+                chat.on_drag_move(cx.listener(Self::dragged::<DraggedTab>)).on_drop(cx.listener(|chat, tab: &DraggedTab, _, cx| {
+                    cx.stop_propagation();
+                    chat.take_paths(tab.resource.as_slice(), cx);
+                }))
+            })
             .child(
                 gpui::canvas(
                     move |bounds, _, cx| {
@@ -1164,5 +1180,46 @@ impl Render for Chat {
             .child(stage)
             .child(self.selection_drag(cx))
             .children(self.history.then(|| self.drawer(window, cx)))
+            .children((self.dragged_over && cx.has_active_drag()).then(|| self.drop_hint()))
+    }
+}
+
+impl Chat {
+    /// The chat is drawn from what it was until it is told of a change, so the drag says when it comes and goes.
+    fn dragged<T>(&mut self, event: &gpui::DragMoveEvent<T>, _: &mut Window, cx: &mut Context<Self>) {
+        let over = event.bounds.contains(&event.event.position);
+        if self.dragged_over != over {
+            self.dragged_over = over;
+            cx.notify();
+        }
+    }
+
+    /// Covers the chat while something is dragged over it that it takes.
+    fn drop_hint(&self) -> impl IntoElement + use<> {
+        let ember = self.ink.ember;
+        let mut page = self.ink.page;
+        page.a = 0.86;
+        div()
+            .absolute()
+            .inset_0()
+            .p(px(14.))
+            .bg(page)
+            .debug_selector(|| "drop-hint".into())
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.))
+                    .rounded(px(20.))
+                    .border_2()
+                    .border_dashed()
+                    .border_color(ember)
+                    .child(icon("clip", 28., ember))
+                    .child(div().font_weight(FontWeight::MEDIUM).child("Drop to attach"))
+                    .child(div().text_size(px(13.)).text_color(self.ink.soft).child("Pictures, PDFs, documents, code or a folder")),
+            )
     }
 }

@@ -299,6 +299,13 @@ exports.activate = context => {
 			case 'draft': chat.draft = { text: String(message.text), mode: message.mode }; break;
 			case 'files': view.webview.postMessage({ type: 'files', query: message.query, files: await findFiles(String(message.query)) }); break;
 			case 'pickImages': await pickFiles(view); break;
+			case 'folders': {
+				// Named by its path in the project, as typing @ does.
+				const inside = message.paths.map(String).filter(folder => root && !path.relative(root, folder).startsWith('..') && !path.isAbsolute(path.relative(root, folder)));
+				if (inside.length) view.webview.postMessage({ type: 'quote', text: `${inside.map(folder => `@${path.relative(root, folder).replaceAll('\\', '/') || '.'}/`).join(' ')} ` });
+				if (inside.length < message.paths.length) vscode.window.showInformationMessage('That folder is outside this project. Open it as a project to work in it, or drop its files.');
+				break;
+			}
 			case 'addSelection': {
 				const text = selection();
 				if (text) view.webview.postMessage({ type: 'quote', text });

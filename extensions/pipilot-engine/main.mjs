@@ -69,6 +69,7 @@ const EMPTY = 'PiPilot sent an empty answer. Send your message again, or choose 
 /** Why a prompt failed, for the person. The server's own words go to the log. */
 function why(error) {
 	const text = String(error?.message ?? error);
+	if (error instanceof NotSignedIn) return 'Your sign-in has ended. Sign in again, then send your message once more.';
 	process.stderr.write(`The prompt failed: ${text.slice(0, 1000)}\n`);
 	if (/model.*(chain|failed)|providers? failed|overloaded|\b50\d\b/i.test(text)) return "PiPilot's models are not answering right now. Your project and your sign-in are fine. Try again in a moment, or choose another model.";
 	if (/\b(402|429)\b|rate.?limit/i.test(text)) return 'You have reached the limit of your plan for today. It starts again at midnight UTC. Until then you can ask Free AI, and bring its answer back here.';
@@ -313,6 +314,8 @@ async function run(prompt, turn) {
 		}
 	} catch (error) {
 		send({ type: 'error', text: why(error) });
+		// Shows the way to sign in again where the message box was.
+		if (error instanceof NotSignedIn) await account();
 	} finally {
 		running = false;
 		// Sent in the instant the agent finished: it becomes the next prompt.
@@ -366,7 +369,7 @@ function replay(transcript) {
 }
 
 const handlers = {
-	account,
+	account: () => account(),
 	prompt: async ({ id, text, images, mode: chosen, free, replaces, again }) => {
 		if (cloud) await started;
 		// Sent again because it was not certain that it came.

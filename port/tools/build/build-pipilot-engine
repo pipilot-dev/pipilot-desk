@@ -22,6 +22,30 @@ const edits: [RegExp, string, string][] = [
 	[/anyclaude-sdk[/\\]dist[/\\]agent\.js$/, 'history.splice(0, history.length, ...prior);', "history.splice(1, history.length, ...(prior[0].role === 'system' ? prior.slice(1) : prior));"],
 	// A run in the cloud has a token of its own (cloud-run.mjs) instead of the person's sign-in.
 	[/cli[/\\]dist[/\\]session\.js$/, 'export async function currentSession() {', 'export async function currentSession() {\n    if (globalThis.pipilotRunToken) return { access_token: globalThis.pipilotRunToken };'],
+	// The IDE signs in as an app of its own, and such a sign-in is renewed as that app. Asked the other way, the server
+	// refuses, which signed everyone out an hour after they signed in.
+	[/cli[/\\]dist[/\\]session\.js$/, 'inFlight = refresh(s.refresh_token)', 'inFlight = refresh(s.refresh_token, s.access_token)'],
+	[/cli[/\\]dist[/\\]auth\.js$/, 'export async function refresh(refreshToken) {', `const appOf = token => { try { return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).client_id; } catch { return undefined; } };
+export async function refresh(refreshToken, accessToken) {
+    const app = appOf(accessToken);`],
+	[/cli[/\\]dist[/\\]auth\.js$/, 'const r = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {', `const r = await fetch(app ? \`\${SUPABASE_URL}/auth/v1/oauth/token\` : \`\${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token\`, app ? {
+            method: 'POST',
+            headers: { apikey: SUPABASE_ANON_KEY, 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: app }),
+            signal: AbortSignal.timeout(15_000),
+        } : {`],
+	// The sign-in stays in the person's own file (0600). The keychain library is not part of the IDE: Bun would download it
+	// while the app runs, and on Linux it can forget what it was given once the agent ends.
+	[/cli[/\\]dist[/\\]store\.js$/, "_keyring = (await import('@napi-rs/keyring'));", '_keyring = null;'],
+	// Too many requests is not a refusal of the sign-in.
+	[/cli[/\\]dist[/\\]auth\.js$/, 'if (r.status >= 400 && r.status < 500) {', 'if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) {'],
+	// Another window or the CLI may have renewed it in between: what they saved is the sign-in then.
+	[/cli[/\\]dist[/\\]session\.js$/, `if (e instanceof RefreshRejected)
+            throw new NotSignedIn();`, `if (e instanceof RefreshRejected) {
+            const other = await load();
+            if (other?.access_token && other.refresh_token !== s.refresh_token && (other.expires_at ?? 0) > Date.now() / 1000) return other;
+            throw new NotSignedIn();
+        }`],
 	// Someone who signs in with Google on the way needs more than three minutes, and is in the IDE, not a terminal.
 	[/cli[/\\]dist[/\\]oauth\.js$/, `browser (3 minutes).')); }, 180_000);`, "browser. Choose Sign in to try again.')); }, 900_000);"],
 	[/cli[/\\]dist[/\\]oauth\.js$/, 'Run <code>pipilot login</code> to try again.', 'Go back to PiPilot and choose Sign in to try again.'],
@@ -46,12 +70,12 @@ const result = await Bun.build({
 	entrypoints: [join(source, 'main.mjs')],
 	target: 'bun',
 	minify: { whitespace: true, syntax: true },
-	// Optional: the OS keychain addon, and browser-only storage the agent never opens here.
-	external: ['@napi-rs/keyring', 'dexie'],
+	// Browser-only storage the agent never opens here.
+	external: ['dexie'],
 	plugins: [{
 		name: 'ide-options',
 		setup(builder) {
-			builder.onLoad({ filter: /(PiPilotAgent|[/\\]mcp[/\\]client|anyclaude-sdk[/\\]dist[/\\]agent|cli[/\\]dist[/\\](session|oauth|browser|config)|llm[/\\]openai|pipilot[/\\]free-ai)\.js$/ }, async args => {
+			builder.onLoad({ filter: /(PiPilotAgent|[/\\]mcp[/\\]client|anyclaude-sdk[/\\]dist[/\\]agent|cli[/\\]dist[/\\](session|store|auth|oauth|browser|config)|llm[/\\]openai|pipilot[/\\]free-ai)\.js$/ }, async args => {
 				let contents = await Bun.file(args.path).text();
 				for (const [, from, to] of edits.filter(([file]) => file.test(args.path))) {
 					if (contents.split(from).length !== 2) throw new Error(`${args.path}: expected once: ${from}`);

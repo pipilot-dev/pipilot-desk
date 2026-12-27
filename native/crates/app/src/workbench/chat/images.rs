@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use gpui::{AppContext as _, ClipboardEntry, ClipboardItem, Context, Image, ImageFormat};
+use serde_json::json;
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage, codecs::jpeg::JpegEncoder};
 
 use super::Chat;
@@ -56,7 +57,10 @@ impl Chat {
                 match picture {
                     Ok(picture) if chat.pictures.len() < MOST => chat.pictures.push(picture),
                     Ok(_) => {}
-                    Err(error) => eprintln!("[chat] image: {error:#}"),
+                    Err(error) => {
+                        eprintln!("[chat] image: {error:#}");
+                        chat.receive(&json!({ "type": "notice", "text": "That picture could not be read, so it was not attached." }), cx);
+                    }
                 }
                 chat.focus_soon = true;
                 cx.notify();
@@ -71,7 +75,14 @@ impl Chat {
         self.add_picture(move || Ok(base64::engine::general_purpose::STANDARD.decode(data)?), cx);
     }
 
+    /// What is dropped on the chat or pasted as files: pictures and files go along with the message, a folder is named in it.
     pub fn take_paths(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) -> bool {
+        self.dragged_over = false;
+        let folders: Vec<_> = paths.iter().filter(|path| path.is_dir()).collect();
+        if !folders.is_empty() {
+            self.post(json!({ "type": "folders", "paths": folders }), cx);
+        }
+        let mut left_out = 0;
         let images: Vec<_> = paths.iter().filter(|path| is_image(path)).cloned().collect();
         for path in images.iter().take(MOST).cloned() {
             self.add_picture(
@@ -82,13 +93,23 @@ impl Chat {
                 cx,
             );
         }
-        let mut taken = !images.is_empty();
+        left_out += images.len().saturating_sub(MOST - self.pictures.len().min(MOST));
+        let mut taken = !images.is_empty() || !folders.is_empty();
         for path in paths.iter().filter(|path| !is_image(path) && path.is_file()) {
-            if self.files.len() < MOST_FILES && !self.files.contains(path) {
-                self.files.push(path.clone());
-            }
             taken = true;
+            if self.files.contains(path) {
+                continue;
+            }
+            if self.files.len() < MOST_FILES {
+                self.files.push(path.clone());
+            } else {
+                left_out += 1;
+            }
         }
+        if left_out > 0 {
+            self.receive(&json!({ "type": "notice", "text": format!("{left_out} left out: a message takes up to {MOST} pictures and {MOST_FILES} other files.") }), cx);
+        }
+        self.focus_soon |= taken;
         cx.notify();
         taken
     }

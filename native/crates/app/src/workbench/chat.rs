@@ -159,6 +159,8 @@ pub(super) struct Chat {
     scrolls: HashMap<SharedString, ScrollHandle>,
     /// The width the chat was drawn at last.
     width: Rc<std::cell::Cell<Pixels>>,
+    /// Something the chat takes is dragged over it.
+    dragged_over: bool,
     list_drag: Option<Pixels>,
     focus_soon: bool,
     clock: Option<Task<()>>,
@@ -215,6 +217,7 @@ impl Chat {
             copied: None,
             scrolls: HashMap::new(),
             width: Rc::new(std::cell::Cell::new(px(460.))),
+            dragged_over: false,
             list_drag: None,
             focus_soon: false,
             clock: None,

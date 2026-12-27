@@ -453,3 +453,44 @@ fn files_go_along_and_free_ai_gets_the_message(cx: &mut TestAppContext) {
     assert_eq!((&last["type"], &last["text"], &last["files"]), (&json!("freeAi"), &json!("Build a shop"), &json!([file])));
     std::fs::remove_file(file).unwrap();
 }
+
+/// Drags `paths` from the desktop over the chat, and drops them there.
+fn drop_on_chat(workbench: &Entity<Workbench>, paths: &[std::path::PathBuf], cx: &mut VisualTestContext) -> bool {
+    let at = cx.debug_bounds("pipilot-chat").expect("the chat").center();
+    cx.simulate_event(gpui::FileDropEvent::Entered { position: at, paths: gpui::ExternalPaths(paths.iter().cloned().collect()) });
+    cx.simulate_event(gpui::FileDropEvent::Pending { position: at });
+    cx.update(|window, cx| drop(window.draw(cx)));
+    let split = workbench.read_with(cx, |workbench, _| workbench.editor_groups.drop_target.is_some());
+    assert!(cx.debug_bounds("drop-hint").is_some(), "says that it takes it");
+    cx.simulate_event(gpui::FileDropEvent::Submit { position: at });
+    cx.run_until_parked();
+    cx.update(|window, cx| drop(window.draw(cx)));
+    assert!(cx.debug_bounds("drop-hint").is_none());
+    split
+}
+
+#[gpui::test]
+fn what_is_dropped_on_the_chat_goes_along(cx: &mut TestAppContext) {
+    let (workbench, chat, sent, cx) = open(cx);
+    let dir = std::env::temp_dir().join(format!("pipilot-drop-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let files: Vec<_> = (0..12).map(|index| dir.join(format!("{index}.pdf"))).collect();
+    files.iter().for_each(|file| std::fs::write(file, "%PDF-1.7").unwrap());
+    let picture = dir.join("shot.png");
+    image::RgbImage::new(4, 4).save(&picture).unwrap();
+    let editors = workbench.read_with(cx, |workbench, _| workbench.editors.editors.len());
+
+    assert!(!drop_on_chat(&workbench, &[files[0].clone(), picture, dir.join("src")], cx), "nothing offers to open it instead");
+    cx.run_until_parked();
+    chat.read_with(cx, |chat, _| assert_eq!((chat.files.as_slice(), chat.pictures.len()), (&files[..1], 1)));
+    assert!(sent.borrow().iter().any(|message| *message == json!({ "type": "folders", "paths": [dir.join("src")] })));
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.editors.editors.len()), editors, "and nothing opened");
+
+    // More than a message takes is said, not dropped without a word.
+    drop_on_chat(&workbench, &files, cx);
+    chat.read_with(cx, |chat, _| {
+        assert_eq!(chat.files, files[..10]);
+        assert!(chat.story.items.iter().any(|item| matches!(item, Item::Notice(text) if text.starts_with("2 left out"))));
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+}

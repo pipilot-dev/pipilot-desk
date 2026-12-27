@@ -41,7 +41,7 @@ pub(super) struct DraggedTab {
     workbench: gpui::EntityId,
     pub(super) group: u32,
     pub(super) index: usize,
-    resource: Option<PathBuf>,
+    pub(super) resource: Option<PathBuf>,
     pub(super) offset: gpui::Point<Pixels>,
     label: SharedString,
     foreground: gpui::Rgba,
@@ -139,7 +139,7 @@ pub(super) struct EditorGroups {
     /// its owner's swapped body.
     really_active: Option<u32>,
     /// editorDropTarget.ts: the group a dragged tab is over and the side it would split, `None` to move into it.
-    drop_target: Option<(u32, Option<Direction>)>,
+    pub(super) drop_target: Option<(u32, Option<Direction>)>,
     /// The drop overlay shown, editor group's or view pane's, and its rect's move.
     drop_overlay: std::cell::RefCell<Option<(gpui::ElementId, Transition<4>)>>,
     /// The tab being dragged, from the drag's start to its release (auxiliary_windows.rs `cross_window_drag`).
@@ -1367,7 +1367,11 @@ impl Workbench {
                 workbench.drag_over_group(group, event.bounds, event.event.position, title_height, prefer_vertical, cx);
             }))
             // editorDropTarget.ts: files from outside the window take the same drop overlay as a tab.
+            // The chat takes them itself.
             .on_drag_move::<ExternalPaths>(cx.listener(move |workbench, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                if workbench.shows_chat(group) {
+                    return;
+                }
                 workbench.drag_over_group(group, event.bounds, event.event.position, title_height, prefer_vertical, cx);
             }))
             // terminal.contribution.ts registers `TerminalDataTransfers.Terminals` with the `DragAndDropContributionRegistry`.
@@ -1393,6 +1397,10 @@ impl Workbench {
     }
 
     /// editorDropTarget.ts `enableDropIntoEditor`: `editor.dropIntoEditor.enabled` and a code editor active in the group.
+    fn shows_chat(&self, group: u32) -> bool {
+        self.editors.group_active(group).is_some_and(|(editor, _)| self.webview_panels.panels.iter().any(|panel| panel.chat.is_some() && panel.shows(editor)))
+    }
+
     fn drops_into_editor(&self, group: u32) -> bool {
         self.editors.group_active(group).is_some_and(|(editor, _)| self.editor_setting_value(editor, "editor.dropIntoEditor.enabled") != serde_json::json!(false))
     }
