@@ -1348,7 +1348,7 @@ impl Workbench {
     /// The box the step media webview is placed over.
     fn welcome_media_area(&self) -> Div {
         // `place` unhides the view: a covered one stays hidden.
-        let view = self.welcome.media.as_ref().filter(|_| !self.webview_covered()).map(|media| media.webview.view());
+        let view = self.welcome.media.as_ref().filter(|_| !self.editor_webviews_covered()).map(|media| media.webview.view());
         div().size_full().child(
             canvas(
                 move |bounds, window, cx| {
@@ -1374,7 +1374,7 @@ impl Workbench {
             self.welcome.media = None;
             return;
         };
-        let covered = self.webview_covered();
+        let covered = self.editor_webviews_covered();
         let theme = self.theme.settings_id.clone();
         if let Some(shown) = &mut self.welcome.media
             && shown.step == step

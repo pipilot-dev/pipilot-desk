@@ -1002,6 +1002,7 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
     }
     // editorParts.ts `restoreParts`: the editor windows come back when the main part restored its state.
     if restores_parts {
+        workbench.editors_restored();
         workbench.restore_auxiliary_windows(cx);
     }
     workbench.revive_terminals(window, cx);

@@ -368,7 +368,7 @@ impl Chat {
                     )
             }))
         });
-        let tall = if self.tab && !self.story.has_turns() { 64. } else { 48. };
+        let tall = if self.roomy() && !self.story.has_turns() { 64. } else { 48. };
         let field = self.draw_field(FieldId::Message, hint, (f32::from(window.viewport_size().height) * 0.38).max(120.), window, cx);
         div()
             .id("composer")
@@ -785,6 +785,11 @@ impl Chat {
             .on_click(cx.listener(move |chat, _, _, cx| chat.open_session(id.clone(), cx)))
     }
 
+    /// Room for the start screen in the middle: an editor tab, or a side bar as wide as one, as when it is maximized.
+    fn roomy(&self) -> bool {
+        self.tab || self.width.get() >= px(760.)
+    }
+
     /// The buttons of signing in, under why it did not work last time.
     fn sign_in(&self, cx: &mut Context<Self>) -> Div {
         let mut row = div().flex().flex_wrap().gap(px(8.));
@@ -802,9 +807,9 @@ impl Chat {
     }
 
     fn welcome(&self, cx: &mut Context<Self>) -> Div {
-        let middle = self.tab;
+        let middle = self.roomy();
         let narrow = self.width.get() < px(430.);
-        let size = if self.tab { 46. } else if narrow { 28. } else { 33. };
+        let size = if middle { 46. } else if narrow { 28. } else { 33. };
         let title = |words: &'static str| div().font(gpui::Font { weight: FontWeight::BOLD, ..gpui::font(DISPLAY) }).text_size(px(size)).line_height(relative(1.1)).child(words);
         let words = |words: &'static str| div().max_w(px(460.)).text_color(self.ink.soft).child(words);
         let command = |label: &'static str, name: &'static str| self.ink.primary("start", label).mt(px(6.)).px(px(22.)).py(px(10.)).rounded(px(12.)).child(label).on_click(cx.listener(move |chat, _, _, cx| chat.command(name, cx)));
@@ -858,7 +863,7 @@ impl Chat {
                 .mt(px(20.))
                 .text_left()
                 .child(div().mb(px(4.)).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(self.ink.faint).child("Pick up where you left off"))
-                .children(self.facts.sessions.iter().take(if self.tab { 4 } else { 3 }).enumerate().map(|(index, session)| self.session_row(index, session, cx))),
+                .children(self.facts.sessions.iter().take(if middle { 4 } else { 3 }).enumerate().map(|(index, session)| self.session_row(index, session, cx))),
         )
     }
 
@@ -1026,7 +1031,7 @@ impl Render for Chat {
         let started = self.story.has_turns();
         let side = if self.width.get() < px(430.) { 15. } else { 20. };
         let (page, text): (gpui::Rgba, gpui::Rgba) = (self.ink.page, self.ink.text);
-        let middle = self.tab && ready && !started;
+        let middle = self.roomy() && ready && !started;
         let log = if started {
             let rows = list(self.list.clone(), cx.processor(Self::item)).size_full();
             div()

@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 
 use super::Workbench;
 use super::custom_editors::{CustomEditor, CustomEditors};
+use super::layout::Part;
 use super::media_preview::MediaPreview;
 use super::opener::{ContributedOpeners, OpenOptions, Target};
 use super::webview_views::WEBVIEW_VIEW_SCHEME;
@@ -259,6 +260,10 @@ impl Workbench {
             self.close_group_if_empty(group);
         }
         self.editors_changed(cx);
+        // The panel can be its group's active editor already, behind the maximized chat or panel.
+        if self.part_groups(super::editor_groups::MAIN_PART).contains(&target) {
+            self.show_editor_area(cx);
+        }
         if !preserve_focus {
             self.focus_webview_panel(handle, window, cx);
         }
@@ -380,6 +385,18 @@ impl Workbench {
         self.keybindings_editor.open || (overlay && !webview::DRAWN_BY_GPUI)
     }
 
+    /// Whether nothing in the editor area may show a native view: something covers it, or the maximized chat or panel
+    /// took its place. Where no element holds such a view (Windows), an area that is not drawn does not hide it.
+    pub(super) fn editor_webviews_covered(&self) -> bool {
+        self.webview_covered() || (!self.is_part_visible(Part::Editor) && !self.modal_group_open() && self.editors_outside_main_part().is_empty())
+    }
+
+    /// `visible_editor_documents` of the modal editor and the other windows.
+    fn editors_outside_main_part(&self) -> Vec<(String, PathBuf, u32)> {
+        let main = self.part_groups(super::editor_groups::MAIN_PART);
+        self.documents_of(self.groups_including_modal().filter(|group| !main.contains(group)))
+    }
+
     /// Runs each render: the active panel's webview exists, the others hide or are released, and a webview
     /// gives the keyboard back once GPUI focused one of its own elements.
     pub(super) fn update_webview_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -388,6 +405,7 @@ impl Workbench {
         let visible_views = self.visible_webview_views();
         let visible_editors = self.visible_editor_documents();
         let covered = self.webview_covered();
+        let elsewhere = (!self.is_part_visible(Part::Editor)).then(|| self.editors_outside_main_part());
         // The modal part covers the grid's webviews.
         let modal = self.modal_group_open().then(|| self.editors.group_tabs(crate::editor::MODAL_GROUP)).and_then(|(editors, active)| active.map(|index| &editors[index]));
         let modal = modal.map(|editor| (editor.document().scheme.clone(), editor.document().path.clone(), editor.model_id));
@@ -411,7 +429,8 @@ impl Workbench {
                 revived.push(panel.handle.clone());
             }
             // GPUI draws what it paints later over an element's view (macOS): only a native view placed over GPUI hides.
-            panel.covered = !panel.has_element() && (covered || modal.as_ref().is_some_and(|modal| !panel.covers(modal)));
+            let area_hidden = panel.scheme != WEBVIEW_VIEW_SCHEME && elsewhere.as_ref().is_some_and(|elsewhere| !elsewhere.iter().any(|visible| panel.covers(visible)));
+            panel.covered = !panel.has_element() && (covered || area_hidden || modal.as_ref().is_some_and(|modal| !panel.covers(modal)));
             match (&panel.webview, shown) {
                 (Some(webview), true) if panel.covered => webview.hide(),
                 (Some(webview), true) if gpui_focused => webview.release_keyboard(),
@@ -563,7 +582,11 @@ impl Workbench {
 
     /// The scheme, path and model id of each group's active editor, the modal group's included while it is open.
     fn visible_editor_documents(&self) -> Vec<(String, PathBuf, u32)> {
-        let active = self.groups_including_modal().filter_map(|group| {
+        self.documents_of(self.groups_including_modal())
+    }
+
+    fn documents_of(&self, groups: impl Iterator<Item = u32>) -> Vec<(String, PathBuf, u32)> {
+        let active = groups.filter_map(|group| {
             let (editors, active) = self.editors.group_tabs(group);
             active.map(|index| (editors[index].document().scheme.clone(), editors[index].document().path.clone(), editors[index].model_id))
         });
@@ -1384,6 +1407,16 @@ mod tests {
         };
         workbench.update_in(cx, |workbench, window, cx| drop(workbench.handle_webview_request("$createWebviewPanel", &[json!({ "id": "ext" }), json!("h1"), json!("preview"), init, json!({ "viewColumn": 0 })], window, cx)));
         assert!(!covered(cx));
+
+        // The maximized chat takes the editor area's place, whose native views would stay over it (Windows).
+        let both = |cx: &mut gpui::VisualTestContext| (covered(cx), workbench.read_with(cx, |workbench, _| workbench.editor_webviews_covered()));
+        for maximized in [true, false, true] {
+            workbench.update(cx, |workbench, cx| workbench.set_auxiliary_bar_maximized(maximized, cx));
+            assert_eq!(both(cx), (maximized, maximized));
+        }
+        // Asked for, it comes back from behind the chat.
+        workbench.update_in(cx, |workbench, window, cx| drop(workbench.handle_webview_request("$reveal", &[json!("h1"), json!({ "preserveFocus": true })], window, cx)));
+        assert_eq!(both(cx), (false, false));
 
         let dialog = CustomDialog { icon: "warning", message: "Trust?".into(), detail: None, details: Vec::new(), inputs: Vec::new(), checkbox: None, checkbox_checked: false, buttons: vec![DialogButton { label: "OK".into(), detail: None }], cancel: Some(0) };
         let _answer = workbench.update(cx, |workbench, cx| workbench.show_custom_dialog(dialog, cx));

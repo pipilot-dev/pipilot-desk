@@ -322,7 +322,11 @@ fn opening_an_editor_restores_a_maximized_part(cx: &mut TestAppContext) {
     let run = |command: &str, cx: &mut VisualTestContext| workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command(command, Vec::new(), window, cx)));
     let open_file = |name: &str, cx: &mut VisualTestContext| workbench.update_in(cx, |workbench, window, cx| workbench.open_file_in_active_group("file", dir.join(name), true, window, cx));
 
+    // Maximized since the last session: the first editor opened counts too.
+    run("workbench.action.toggleMaximizedAuxiliaryBar", window_cx);
+    workbench.update(window_cx, |workbench, _| workbench.editors_restored());
     open_file("a.txt", window_cx);
+    assert!(workbench.read_with(window_cx, |workbench, _| workbench.is_part_visible(Part::Editor) && !workbench.is_auxiliary_bar_maximized()));
     run("workbench.action.toggleMaximizedAuxiliaryBar", window_cx);
     assert!(!workbench.read_with(window_cx, |workbench, _| workbench.is_part_visible(Part::Editor)));
     open_file("b.txt", window_cx);

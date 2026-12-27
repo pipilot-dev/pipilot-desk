@@ -215,7 +215,7 @@ impl Workbench {
     /// The modal editor group (Settings UI, Profiles, Workspace Trust, etc.) draws over the editor grid, so an
     /// extension editor's native webview must hide while the modal is open too.
     fn extension_editor_webview_covered(&self) -> bool {
-        self.webview_covered() || self.modal_group_open()
+        self.editor_webviews_covered() || self.modal_group_open()
     }
 
     /// Runs each render: the active extension editor's markdown has its webview, the others none.

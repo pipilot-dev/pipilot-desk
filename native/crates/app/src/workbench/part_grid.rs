@@ -229,9 +229,26 @@ impl Workbench {
     /// layout.ts `showEditorIfHidden` on the main part's `onDidVisibleEditorsChange`: an editor to show brings the
     /// hidden editor area back, restoring a maximized secondary side bar, else the maximized panel.
     pub(super) fn show_editor_if_hidden(&mut self, cx: &mut Context<Self>) {
-        let visible: Vec<u32> = self.part_groups(super::editor_groups::MAIN_PART).into_iter().filter_map(|group| self.editors.group_active_tab(group).map(|editor| editor.model_id)).collect();
+        let visible = self.main_visible_editors();
         let Some(before) = self.part_grid.visible_editors.replace(visible.clone()) else { return };
         if before == visible || visible.is_empty() || self.is_part_visible(Part::Editor) {
+            return;
+        }
+        self.show_editor_area(cx);
+    }
+
+    fn main_visible_editors(&self) -> Vec<u32> {
+        self.part_groups(super::editor_groups::MAIN_PART).into_iter().filter_map(|group| self.editors.group_active_tab(group).map(|editor| editor.model_id)).collect()
+    }
+
+    /// The window shows the editors of its last session: the next one opened brings a hidden editor area back.
+    pub fn editors_restored(&mut self) {
+        self.part_grid.visible_editors = Some(self.main_visible_editors());
+    }
+
+    /// Gives the editor area back the place the maximized secondary side bar or panel took.
+    pub(super) fn show_editor_area(&mut self, cx: &mut Context<Self>) {
+        if self.is_part_visible(Part::Editor) {
             return;
         }
         if self.is_auxiliary_bar_maximized() {
