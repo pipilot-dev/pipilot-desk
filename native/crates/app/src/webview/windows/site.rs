@@ -19,6 +19,7 @@ use webview2_com::{
 use windows::Win32::Foundation::E_POINTER;
 use windows::Win32::System::Com::{IStream, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET};
 use windows::Win32::UI::Shell::SHCreateMemStream;
+use windows::Win32::UI::WindowsAndMessaging::{HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR};
 
 use super::super::site::{Site, console_script, is_web};
@@ -38,6 +39,9 @@ impl Native {
     pub(in super::super) fn site(window: &mut Window, _cx: &mut App, site: Rc<Site>) -> Self {
         let parent = gpui_hwnd(window);
         let host = Rc::new(Host { hwnd: child_window(parent), controller: RefCell::default(), webview: RefCell::default(), frame: Cell::default(), closed: Cell::default(), page: Page::default() });
+        // Windows puts a new child window below its siblings, and the toolbar's webview, made before it, fills the tab.
+        // SAFETY: the host window was just made.
+        let _ = unsafe { SetWindowPos(host.hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) };
         create(host.clone(), site);
         Native { host, parent }
     }
