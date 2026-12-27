@@ -224,9 +224,14 @@
 			if ((await inPage(request))?.value?.done) {
 				if (files.length) await attach(files);
 				taken = (await inPage({ action: 'look' }))?.value?.stamp; auto = !!waits; same = 0; site('focus');
-				// Each round sends itself: after the files, so a picture goes with its message.
-				if (!names && text) for (let tries = 0; tries < 15; tries++) { if ((await inPage({ action: 'send' }))?.value?.done) break; await new Promise(resolve => setTimeout(resolve, 300)); }
-				return;
+				// Each round sends itself: after the files, so a picture goes with its message. It keeps trying until the
+				// text actually leaves the box; if it never does, say so instead of leaving the person to find it out.
+				if (!names && text) {
+					let sent;
+					for (let tries = 0; tries < 25 && !sent; tries++) { sent = (await inPage({ action: 'send' }))?.value?.done; if (!sent) await new Promise(resolve => setTimeout(resolve, 300)); }
+					if (!sent) tell('It would not send by itself. Press send there.');
+					return;
+				}
 			}
 		}
 		if (text) tell('The page did not take your text. Copy it there yourself.');

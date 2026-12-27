@@ -110,6 +110,8 @@
 	const target = ref => { const node = store.items.get(ref)?.deref(); if (!node?.isConnected) throw new Error(`There is no control ${ref ?? ''} on this page now. Look at the screen again.`); return node; };
 	const mouse = (node, type) => { const box = node.getBoundingClientRect(); const init = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: /down$/.test(type) ? 1 : 0, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }; node.dispatchEvent(/^pointer/.test(type) ? new PointerEvent(type, { ...init, isPrimary: true, pointerId: 1, pointerType: 'mouse' }) : new MouseEvent(type, init)); };
 	const key = (node, name) => ['keydown', 'keypress', 'keyup'].map(type => node.dispatchEvent(new KeyboardEvent(type, { key: name, code: name, keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true })))[0];
+	/** The chat's own send button, if it has one and it is ready. */
+	const sendBox = () => [...document.querySelectorAll('button,[role=button]')].find(node => visible(node) && !node.disabled && /^(send|submit)$/i.test(clean(node.getAttribute('aria-label') || node.title || node.innerText)));
 	const actions = {
 		screen: () => screen(),
 		tap({ ref }) {
@@ -226,8 +228,6 @@
 			for (const type of ['input', 'change']) box.dispatchEvent(new Event(type, { bubbles: true }));
 			return { done: true };
 		},
-		/** The chat's own send button, if it has one. */
-		const sendBox = () => [...document.querySelectorAll('button,[role=button]')].find(node => visible(node) && !node.disabled && /^(send|submit)$/i.test(clean(node.getAttribute('aria-label') || node.title || node.innerText)));
 		/** Puts text in the page's message box and sends it: no round waits for the person to press send. */
 		fill({ text, first }) {
 			const box = [...document.querySelectorAll('textarea,[contenteditable=""],[contenteditable=true]')].find(node => !node.disabled && visible(node));
@@ -235,16 +235,18 @@
 			if (text) { actions.type({ ref: refOf(box), text: first ? text + (/^\[PiPilot/.test(box.value) ? '' : box.value ?? '') : (box.value ?? '') + text }); box.scrollTop = box.scrollHeight; }
 			return { done: true, sent: !!sendBox() };
 		},
-		/** Sends what is in the message box: its own button when there is one, Enter otherwise. */
+		/** Sends what is in the message box: its own button when there is one, Enter otherwise. `done` says the text went out. */
 		send() {
 			const box = [...document.querySelectorAll('textarea,[contenteditable=""],[contenteditable=true]')].find(node => !node.disabled && visible(node) && clean(node.value ?? node.textContent));
 			if (!box) return { done: false };
+			// Still text in the box after the try: it did not go out yet (the send button may still be disabled), so the caller keeps trying.
+			const sent = () => !(box.value ?? box.textContent ?? '').trim() || !!document.querySelector(`${ITS} [data-answer-status-id], [data-answer-status-id] ${MINE}`);
 			const button = sendBox();
-			if (button) { button.click(); return { done: true }; }
+			if (button) { button.click(); return { done: sent() }; }
 			box.focus({ preventScroll: true });
 			key(box, 'Enter');
 			if (box.localName === 'textarea' && box.form) box.form.requestSubmit();
-			return { done: true };
+			return { done: sent() };
 		},
 	};
 	try { return JSON.stringify({ value: actions[request.action]?.(request) ?? null }); } catch (error) { return JSON.stringify({ error: error.message }); }
