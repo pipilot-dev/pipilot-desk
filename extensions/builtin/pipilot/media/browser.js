@@ -230,8 +230,8 @@
 					let sent;
 					for (let tries = 0; tries < 25 && !sent; tries++) { sent = (await inPage({ action: 'send' }))?.value?.done; if (!sent) await new Promise(resolve => setTimeout(resolve, 300)); }
 					if (!sent) tell('It would not send by itself. Press send there.');
-					return;
 				}
+				return;
 			}
 		}
 		if (text) tell('The page did not take your text. Copy it there yourself.');
