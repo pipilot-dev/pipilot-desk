@@ -30,7 +30,9 @@ Every model call carries an `x-pp-turn` id, and the server charges one prompt pe
 ## Releasing
 
 1. Raise `release` in `port/product.json` and commit.
-2. Tag it `v1.151.0.<release>` and push the tag. `release.yml` builds every platform and creates a **draft** release.
-3. Try the draft's packages, then publish it. Installed copies update from the latest published release.
+2. On the Actions page, run **Release** on `main`. It builds every platform and keeps the packages with the run.
+3. Try them. **Try on Windows** opens a run's Windows build on a real machine and photographs its browser tab.
+4. Run **Release** again with the id of the finished run as `draft`. It puts those packages on a **draft** release.
+5. Publish the draft. That makes the tag `v1.151.0.<release>`, and installed copies update from it.
 
-macOS packages are built only when the `macos-signing` environment has its secrets (listed at the top of `release.yml`): macOS refuses to update an app that is not signed. Windows packages are not signed yet, so Windows warns on first start.
+Without the secrets of the `macos-signing` environment the Mac apps are signed ad hoc: people allow them once, and they do not update themselves. Windows packages are not signed yet, so Windows warns on first start.

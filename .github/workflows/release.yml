@@ -1,16 +1,16 @@
 name: Release
 
-# The only source of PiPilot IDE builds and updates. Push a tag v<VS Code API version>.<release>, e.g. v1.151.0.1
-# (`release` in port/product.json must match). Builds every OS from this repository and puts the packages and the
-# update feeds on a DRAFT release here. Installed apps see the update only once a person publishes the draft: they read
+# The only source of PiPilot IDE builds and updates, in two runs from the Actions page:
+# 1. Run it as it is: builds every OS from this repository and keeps the packages with the run. Try them.
+# 2. Run it with that run's id as `draft`: puts those very packages and the update feeds on a DRAFT release here, named
+#    v<VS Code API version>.<release> (`release` in port/product.json of the built commit).
+# Publishing the draft makes its tag. Installed apps see the update only then: they read
 # <this repository>/releases/latest/download/<platform>.json. The repository, or its releases, must be public for that.
 on:
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+.[0-9]+']
-  # A trial run: builds the packages without a release.
   workflow_dispatch:
     inputs:
       systems: { description: Which systems to build, default: linux macos windows }
+      draft: { description: Run id of the finished build to put on a draft release without building, default: '' }
       staged: { description: Run id whose Mac apps to sign and pack again without building them, default: '' }
 
 permissions:
@@ -21,17 +21,8 @@ env:
   PRODUCT: '{"updateUrl":"https://github.com/${{ github.repository }}/releases","downloadUrl":"https://github.com/${{ github.repository }}/releases/latest","releaseNotesUrl":"https://github.com/${{ github.repository }}/releases"}'
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The tag names this release
-        if: github.ref_type == 'tag'
-        run: test "$GITHUB_REF_NAME" = "v1.151.0.$(jq -r .release port/product.json)"
-
   linux:
-    needs: check
-    if: github.ref_type == 'tag' || contains(inputs.systems, 'linux')
+    if: ${{ !inputs.draft && contains(inputs.systems, 'linux') }}
     # The oldest Ubuntu that has WebKitGTK 4.1: what is built here runs on it and on everything newer.
     runs-on: ubuntu-22.04${{ matrix.suffix }}
     timeout-minutes: 180
@@ -75,8 +66,7 @@ jobs:
             native/target/linux-${{ matrix.arch }}.json
 
   macos:
-    needs: check
-    if: github.ref_type == 'tag' || contains(inputs.systems, 'macos')
+    if: ${{ !inputs.draft && contains(inputs.systems, 'macos') }}
     runs-on: macos-26
     timeout-minutes: 180
     strategy:
@@ -113,7 +103,7 @@ jobs:
   # people have to allow them once in System Settings, and they never update themselves, so they get no feed.
   macos-sign:
     needs: macos
-    if: ${{ !cancelled() && (needs.macos.result == 'success' || inputs.staged) }}
+    if: ${{ !cancelled() && !inputs.draft && (needs.macos.result == 'success' || inputs.staged) }}
     permissions: { contents: read, actions: read }
     runs-on: macos-26
     environment: macos-signing
@@ -183,8 +173,7 @@ jobs:
             release/*/*.json
 
   windows:
-    needs: check
-    if: github.ref_type == 'tag' || contains(inputs.systems, 'windows')
+    if: ${{ !inputs.draft && contains(inputs.systems, 'windows') }}
     runs-on: windows-latest
     timeout-minutes: 240
     defaults: { run: { shell: bash } }
@@ -247,20 +236,30 @@ jobs:
             native/target/win32-x64*.json
 
   draft:
-    needs: [linux, macos-sign, windows]
-    if: github.ref_type == 'tag'
+    if: inputs.draft
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    permissions: { contents: write, actions: read }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.draft }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with: { path: in }
-      - name: Draft release with packages, feeds and checksums
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+      - name: The build is a whole one of this workflow on main
+        id: build
         run: |
+          gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
+          jq -e '.conclusion == "success" and .head_branch == "main" and (.path | startswith(".github/workflows/release.yml"))' run.json
+          echo "commit=$(jq -r .head_sha run.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: '${{ steps.build.outputs.commit }}' }
+      - name: Draft release with packages, feeds and checksums
+        env: { COMMIT: '${{ steps.build.outputs.commit }}' }
+        run: |
+          TAG="v1.151.0.$(jq -r .release port/product.json)"
+          # A version is released once.
+          known=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<<"$known"; then echo "::error::$TAG is on the releases page already"; exit 1; fi
+          gh run download "$RUN" -D in
           mkdir out
           find in -type f -not -path 'in/unsigned-*' -not -name '*-prerelease.json' -exec cp {} out/ \;
           # Every feed must name a file of this very release in this repository, with its hash.
@@ -270,8 +269,8 @@ jobs:
           ls PiPilotUserSetup-x64-*.exe
           for feed in *.json; do
             url=$(jq -r .url "$feed"); file=${url##*/}
-            test "$url" = "https://github.com/$GH_REPO/releases/download/$GITHUB_REF_NAME/$file"
+            test "$url" = "https://github.com/$GH_REPO/releases/download/$TAG/$file"
             echo "$(jq -r .sha256hash "$feed")  $file" | sha256sum -c -
           done
           sha256sum ./* > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "PiPilot IDE ${GITHUB_REF_NAME#v}" --notes-file ../port/release-notes.md ./*
+          gh release create "$TAG" --draft --target "$COMMIT" --title "PiPilot IDE ${TAG#v}" --notes-file ../port/release-notes.md ./*
