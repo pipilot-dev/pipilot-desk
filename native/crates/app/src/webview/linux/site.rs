@@ -1,9 +1,9 @@
 //! A website in a WebKitGTK view (`super::super::site`): one context for every browser tab, with a profile on disk, so
 //! signing in to a site lasts. The view is drawn and gets its input as the other webviews do (`Offscreen`).
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::Path;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use gpui::{App, Bounds, DevicePixels, Keystroke, Window, point, size};
 use gtk::prelude::*;
@@ -14,11 +14,13 @@ use webkit2gtk::{
     SnapshotOptions, SnapshotRegion, URIRequestExt, UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContext, WebContextExt, WebViewExt, WebsiteDataManager, WebsiteDataManagerExt,
 };
 
-use super::super::site::{CONSOLE_HANDLER, Site, WORLD, console_script, is_web};
+use super::super::site::{CONSOLE_HANDLER, Site, WORLD, console_script, free_name, is_web};
 use super::{Native, Offscreen, press_order, pump, read_image};
 
 thread_local! {
     static CONTEXT: OnceCell<WebContext> = const { OnceCell::new() };
+    /// The open pages, to tell which one a download began in.
+    static SITES: RefCell<Vec<(glib::WeakRef<webkit2gtk::WebView>, Weak<Site>)>> = const { RefCell::new(Vec::new()) };
 }
 
 fn context(profile: &Path) -> WebContext {
@@ -33,6 +35,18 @@ fn context(profile: &Path) -> WebContext {
                     cookies.set_persistent_storage(&folder("Cookies.sqlite"), CookiePersistentStorage::Sqlite);
                 }
                 context.connect_download_started(|_, download| {
+                    // The tab it began in: its page can be gone before the file is whole.
+                    let site = download.web_view().and_then(|view| SITES.with_borrow(|sites| sites.iter().find(|(of, _)| of.upgrade().as_ref() == Some(&view)).and_then(|(_, site)| site.upgrade())));
+                    let failed = Rc::new(Cell::new(false));
+                    let ended = failed.clone();
+                    download.connect_failed(move |_, _| ended.set(true));
+                    // It comes after a failure too.
+                    download.connect_finished(move |download| {
+                        if let Some(site) = &site {
+                            let path = download.destination().and_then(|uri| gio::File::for_uri(&uri).path()).filter(|_| !failed.get());
+                            site.downloaded(path.as_deref());
+                        }
+                    });
                     download.connect_decide_destination(|download, name| {
                         let folder = glib::user_special_dir(glib::UserDirectory::Downloads).unwrap_or_else(glib::home_dir);
                         download.set_destination(&gio::File::for_path(free_name(&folder, name)).uri());
@@ -43,14 +57,6 @@ fn context(profile: &Path) -> WebContext {
             })
             .clone()
     })
-}
-
-/// `name` in `folder`, numbered when it is taken. A site picks the name, so only its last part counts.
-fn free_name(folder: &Path, name: &str) -> std::path::PathBuf {
-    let name = Path::new(name).file_name().map_or_else(|| "download".into(), |name| name.to_string_lossy().trim_start_matches('.').to_owned());
-    let name = if name.is_empty() { "download".to_owned() } else { name };
-    let (stem, extension) = name.rsplit_once('.').map_or((name.as_str(), String::new()), |(stem, extension)| (stem, format!(".{extension}")));
-    std::iter::once(folder.join(&name)).chain((1..).map(|number| folder.join(format!("{stem} ({number}){extension}")))).find(|path| !path.exists()).expect("a free number")
 }
 
 /// Whether the workbench takes `keystroke` from a website: its shortcuts and the browser's own (Ctrl+L, Ctrl+R, F5) have
@@ -89,6 +95,11 @@ impl Native {
             settings.set_enable_developer_extras(true);
             settings.set_enable_smooth_scrolling(true);
         }
+
+        SITES.with_borrow_mut(|sites| {
+            sites.retain(|(_, site)| site.strong_count() > 0);
+            sites.push((ObjectExt::downgrade(&web), Rc::downgrade(&site)));
+        });
 
         let report = {
             let site = site.clone();

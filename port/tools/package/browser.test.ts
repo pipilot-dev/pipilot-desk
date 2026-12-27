@@ -1,21 +1,31 @@
 // The browser tab's rules: which addresses open, and which sites PiPilot may use without the person's word.
-import { expect, mock, test } from 'bun:test';
+import { afterAll, expect, mock, test } from 'bun:test';
 import { createRequire } from 'node:module';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const root = join(import.meta.dir, '../../..');
-type Message = { type: string; id?: number; request?: { action: string; url?: string } };
+type Message = { type: string; id?: number; text?: string; url?: string; kind?: string; request?: { action: string; url?: string } };
 /** The tab's toolbar, as far as these rules reach it: it goes where it is told and answers with where it is. */
 let landsOn: string | undefined;
 const used: string[] = [];
+/** What the toolbars were told, the last toolbar's own messages, and what reached the chat. */
+const posted: Message[] = [];
+let fromToolbar: (message: object) => void;
+const chat: { text?: string; picture?: string }[] = [];
+const project = mkdtempSync(join(tmpdir(), 'pipilot-browser-'));
+afterAll(() => rmSync(project, { recursive: true }));
 function panel() {
 	const listeners: ((message: object) => void)[] = [];
 	const say = (message: object) => listeners.forEach(listener => listener(message));
+	fromToolbar = say;
 	return {
 		visible: true, active: true, title: '', reveal() {}, dispose() {}, onDidChangeViewState() {}, onDidDispose() {},
 		webview: {
 			cspSource: '', html: '', asWebviewUri: String, onDidReceiveMessage: (listener: (message: object) => void) => { listeners.push(listener); queueMicrotask(() => say({ type: 'ready' })); },
 			postMessage(message: Message) {
+				posted.push(message);
 				if (message.type !== 'use') return;
 				used.push(message.request!.action);
 				say({ type: 'used', id: message.id, value: { url: landsOn ?? message.request!.url, text: 'the page' } });
@@ -24,9 +34,9 @@ function panel() {
 	};
 }
 const stored = new Map<string, unknown>();
-mock.module('vscode', () => ({ default: {}, Uri: { file: String, joinPath: (...parts: unknown[]) => parts.join('/') }, ViewColumn: { Active: -1 }, window: { createWebviewPanel: panel }, env: {} }));
+mock.module('vscode', () => ({ default: {}, Uri: { file: String, joinPath: (...parts: unknown[]) => parts.join('/') }, ViewColumn: { Active: -1 }, window: { createWebviewPanel: panel }, env: {}, workspace: { workspaceFolders: [{ uri: { scheme: 'file', fsPath: project } }] } }));
 const { createBrowser, toUrl, isLocal } = createRequire(import.meta.url)(join(root, 'extensions/builtin/pipilot/browser.js'));
-const browser = () => createBrowser({ globalState: { get: (key: string, or: unknown) => stored.get(key) ?? or, update: async (key: string, value: unknown) => { stored.set(key, value); } } }, { app: () => undefined, kill() {}, toChat() {} });
+const browser = () => createBrowser({ globalState: { get: (key: string, or: unknown) => stored.get(key) ?? or, update: async (key: string, value: unknown) => { stored.set(key, value); } } }, { app: () => undefined, kill() {}, toChat: (what: object) => chat.push(what) });
 
 test('addresses open as people type them, and words are searched for', () => {
 	const cases = {
@@ -60,4 +70,52 @@ test('a press that leads to another site shows nothing of it before the person s
 	landsOn = 'https://mail.example/inbox';
 	expect(await use('/p', { action: 'tap' })).toEqual({ needs: 'mail.example', then: 'screen' });
 	landsOn = undefined;
+});
+
+/** Sends one message of the toolbar and waits for what it is told. */
+async function told(message: object) {
+	posted.length = chat.length = 0;
+	fromToolbar(message);
+	for (let tries = 0; tries < 100; tries++) { const answer = posted.find(({ type }) => type === 'told'); if (answer) return answer.text; await Bun.sleep(5); }
+}
+const PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(20)]);
+
+test('Free AI opens once, and the text for it waits in its box', async () => {
+	const { freeAi } = browser();
+	posted.length = 0;
+	freeAi({ kind: 'voice' });
+	await Bun.sleep(1);
+	expect(posted.filter(({ type }) => type === 'load').map(({ url }) => url)).toEqual(['https://duck.ai/chat']);
+	expect(posted.at(-1)).toEqual({ type: 'free', kind: 'voice', text: '' });
+	posted.length = 0;
+	freeAi({ text: 'my code' });
+	await Bun.sleep(1);
+	expect(posted).toEqual([{ type: 'free', kind: 'chat', text: 'my code' }]);
+});
+
+test('text and pictures of a page reach the chat, and nothing else passes as a picture', async () => {
+	browser().newTab();
+	expect(await told({ type: 'text', what: 'answer', text: 'Use a servo.', ai: true, url: 'https://duck.ai/chat' })).toBe('Added to the chat');
+	expect(chat).toEqual([{ text: 'An answer from Duck.ai:\n\nUse a servo.\n' }]);
+	expect(await told({ type: 'image', data: `data:image/png;base64,${PNG.toString('base64')}` })).toBe('Added to the chat');
+	expect(chat[0].picture).toStartWith('data:image/png;base64,iVBOR');
+	for (const bad of [{ data: 'data:text/html;base64,AAAA' }, { src: 'http://a.b/c.png' }, { src: 'file:///etc/passwd' }, { src: 'https://localhost:3000/a.png' }]) {
+		expect(await told({ type: 'image', ...bad })).toBe('This picture could not be read.');
+		expect(chat).toEqual([]);
+	}
+});
+
+test('a downloaded file reaches the chat as a picture, as text or as a copy in the project', async () => {
+	browser().newTab();
+	const file = (name: string, data: string | Buffer) => { const path = join(project, name); writeFileSync(path, data); return path; };
+	expect(await told({ type: 'file', path: file('photo', PNG) })).toBe('Added to the chat');
+	expect(chat[0].picture).toStartWith('data:image/png;base64,');
+	expect(await told({ type: 'file', path: file('notes.md', 'a\n```\nb\n```') })).toBe('Added to the chat');
+	expect(chat).toEqual([{ text: 'notes.md:\n````md\na\n```\nb\n```\n````\n' }]);
+	const pdf = file('report.pdf', Buffer.from([37, 80, 68, 70, 0, 255]));
+	expect(await told({ type: 'file', path: pdf })).toBe('Copied to downloads/report.pdf');
+	expect(chat).toEqual([{ text: '@downloads/report.pdf ' }]);
+	expect(await told({ type: 'file', path: pdf })).toBe('Copied to downloads/report (1).pdf');
+	expect(readFileSync(join(project, 'downloads/report (1).pdf'))).toEqual(readFileSync(pdf));
+	expect(await told({ type: 'file', path: join(project, 'gone.zip') })).toContain('ENOENT');
 });

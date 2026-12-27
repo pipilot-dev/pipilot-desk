@@ -8,10 +8,13 @@
 	Object.assign(ICONS, {
 		desktop: 'M2 3.500h12v7.500H2zM6 13.500h4', tablet: 'M3.500 2h9v12h-9zM7.300 12h1.400', back: 'M13 8H3.500M7.300 4.200 3.500 8l3.800 3.800', forward: 'M3 8h9.500M8.700 4.200 12.500 8l-3.800 3.800',
 		star: 'm8 2.300 1.750 3.700 4 .5-2.950 2.800.75 4L8 11.350 4.450 13.300l.75-4L2.250 6.500l4-.5z', camera: 'M2.500 5h2.700l1-1.500h3.600l1 1.500h2.700v7.500h-11zM10.200 8.500a2.200 2.200 0 1 1-4.400 0 2.200 2.200 0 0 1 4.400 0Z',
-		pointer: 'M6.500 13.500h-4v-11h11v4M8 8l5.500 2-2.400 1.100L10 13.500z', outside: 'M9.500 2.500h4v4M13.500 2.500 7.500 8.500M12 9.500v4H2.500V4h4', less: 'M3 8h10', bin: 'M3 4.500h10M6.500 4.500v-2h3v2M4.500 4.500l.6 9h5.800l.6-9',
+		pointer: 'M6.500 13.500h-4v-11h11v4M8 8l5.500 2-2.400 1.100L10 13.500z', outside: 'M9.500 2.500h4v4M13.500 2.500 7.500 8.500M12 9.500v4H2.500V4h4', less: 'M3 8h10', send: 'M2.500 3h11v8H7.200l-3 2.500V11H2.500zM8 5v4M6 7h4', image: 'M2.500 3h11v10h-11zM2.500 11l3.200-3.200 2.300 2.300 2-2 3.500 3.500M6.500 6h.01', voice: 'M3 6.500v3M5.500 4.500v7M8 2.500v11M10.500 4.500v7M13 6.500v3', chat: 'M2.500 3.500h11v7.500H7l-3 2.500V11H2.500z', save: 'M8 2.500v7.500M4.700 7 8 10.300 11.300 7M3 13.500h10', file: 'M4 2h5l3 3v9H4zM9 2v3h3', text: 'M3 4h10M3 7h10M3 10h6',
+		bin: 'M3 4.500h10M6.500 4.500v-2h3v2M4.500 4.500l.6 9h5.800l.6-9',
 	});
 	const site = (op, more) => host.postMessage({ site: true, op, ...more });
 	const web = /^https?:\/\//i;
+	/** The AI chat anyone can use without an account. Its page is the site's own: nothing here talks to it for the person. */
+	const FREE = /^https:\/\/(www\.)?duck\.ai(\/|$)/i;
 	const saved = host.getState() ?? {};
 	let state = { url: '', title: '', loading: false, progress: 0, back: false, forward: false };
 	let library = { history: [], bookmarks: [] };
@@ -31,19 +34,22 @@
 	const sizes = Object.entries(SIZES).map(([name, [title]]) => tool(name, title, () => setSize(name), { 'aria-pressed': 'false', 'data-size': name }));
 	const pick = tool('pointer', 'Point at something for PiPilot', () => picking ? unpick() : startPick(), { 'aria-pressed': 'false' });
 	const camera = tool('camera', 'Send a picture of the page to PiPilot', async () => { const data = await ask('shot'); if (data) host.postMessage({ type: 'shot', data, url: state.url }); });
+	const share = tool('send', 'Send something from this page to PiPilot', () => { offering = !trayShown(); drawTray(); look(); }, { 'aria-pressed': 'false' });
+	const free = el('button', { class: 'free', title: 'Free AI: chat, pictures and voice, without an account', 'aria-label': 'Free AI', onclick: () => host.postMessage({ type: 'freeAi', kind: 'chat' }) }, icon('spark', 16), el('span', {}, 'Free AI'));
 	const faults = el('b', { class: 'count', hidden: true });
 	const panels = tool('side', 'Console, history and bookmarks', () => openSide(side ? undefined : 'console'), { 'aria-pressed': 'false' });
 	panels.append(faults);
 	const bar = el('header', {}, back, forward, reload,
 		el('form', { onsubmit: event => { event.preventDefault(); const value = suggestions.querySelector('[aria-selected=true]')?.dataset.url ?? address.value; shown = value; address.blur(); host.postMessage({ type: 'go', address: value }); } }, address, scale, star),
-		el('div', { class: 'group', role: 'group', 'aria-label': 'Page size' }, ...sizes), pick, camera, panels, tool('plus', 'New browser tab', () => host.postMessage({ type: 'open' })));
+		el('div', { class: 'group', role: 'group', 'aria-label': 'Page size' }, ...sizes), pick, camera, share, panels, free, tool('plus', 'New browser tab', () => host.postMessage({ type: 'open' })));
 	const progress = el('div', { id: 'progress', hidden: true });
 	const findText = el('input', { type: 'text', placeholder: 'Find on this page', 'aria-label': 'Find on this page', oninput: () => find(false), onkeydown: event => { if (event.key === 'Enter') { event.preventDefault(); find(event.shiftKey); } if (event.key === 'Escape') { event.preventDefault(); closeFind(); } } });
 	const found = el('span', { role: 'status' });
 	const finder = el('div', { id: 'find', hidden: true }, findText, found, tool('up', 'Previous match', () => find(true)), tool('chevron', 'Next match', () => find(false)), tool('close', 'Close', () => closeFind()));
 	const stage = el('div', { id: 'stage' });
 	const drawer = el('aside', { hidden: true, 'aria-label': 'Console, history and bookmarks' });
-	document.body.append(bar, progress, finder, el('div', { id: 'body' }, stage, drawer, suggestions));
+	const tray = el('section', { id: 'tray', hidden: true, 'aria-label': 'Send to PiPilot' });
+	document.body.append(bar, progress, finder, el('div', { id: 'body' }, stage, drawer, suggestions), tray);
 
 	const kept = () => library.bookmarks.some(({ url }) => url === state.url);
 	const pretty = url => { try { const { host, pathname, search } = new URL(url); return host + (pathname === '/' ? '' : pathname) + search; } catch { return url; } };
@@ -121,7 +127,9 @@
 		for (const name of ['title', 'aria-label']) reload.setAttribute(name, busy ? 'Stop' : 'Reload');
 		progress.hidden = !busy; progress.style.setProperty('--done', `${Math.max(8, state.progress)}%`);
 		const page = mode === 'page' && web.test(state.url);
-		star.disabled = pick.disabled = camera.disabled = !page;
+		star.disabled = pick.disabled = camera.disabled = share.disabled = !page;
+		free.setAttribute('aria-pressed', String(page && FREE.test(state.url)));
+		drawTray();
 		star.setAttribute('aria-pressed', String(page && kept())); star.title = kept() ? 'Remove the bookmark' : 'Bookmark this page';
 		const count = lines.filter(line => line.level === 'error').length;
 		faults.hidden = !count; faults.textContent = count > 99 ? '99+' : count;
@@ -135,8 +143,66 @@
 		mode = 'home'; shown = ''; address.value = '';
 		const tiles = (title, items) => items.length > 0 && el('section', {}, el('h2', {}, title), el('div', { class: 'tiles' }, ...items.map(({ url, title, live }) => el('button', { onclick: () => host.postMessage({ type: 'go', address: url }) }, el('b', { class: live ? 'live' : undefined }, live ? '' : (title || pretty(url)).trim().charAt(0).toUpperCase()), el('span', {}, el('strong', {}, title || pretty(url)), el('small', {}, pretty(url)))))));
 		const recent = library.history.filter(({ url }) => !library.bookmarks.some(mark => mark.url === url)).slice(0, 6);
-		stage.replaceChildren(el('main', { class: 'home' }, el('h1', {}, 'Where to?'), el('p', {}, 'Search the web, or open an app you are running.'), tiles('Running on this computer', servers), tiles('Bookmarks', library.bookmarks.slice(0, 8)), tiles('Recent', recent)));
+		stage.replaceChildren(el('main', { class: 'home' }, el('h1', {}, 'Where to?'), el('p', {}, 'Search the web, or open an app you are running.'), tiles('Running on this computer', servers), freeTiles(), tiles('Bookmarks', library.bookmarks.slice(0, 8)), tiles('Recent', recent)));
 		place(); show();
+	}
+
+	const freeTiles = () => el('section', {}, el('h2', {}, 'Free AI'), el('div', { class: 'tiles' }, ...[['chat', 'chat', 'Chat', 'Ask anything'], ['image', 'image', 'Pictures', 'Describe one and get it'], ['voice', 'voice', 'Voice', 'Talk and listen']].map(([kind, picture, title, text]) => el('button', { onclick: () => host.postMessage({ type: 'freeAi', kind }) }, el('b', { class: 'ai' }, icon(picture, 18)), el('span', {}, el('strong', {}, title), el('small', {}, text))))), el('p', { class: 'note' }, 'Duck.ai, by DuckDuckGo. No account needed; its daily limits apply. Send any answer or picture to PiPilot from the bar under the page.'));
+
+	// --- the bar under the page: its text, pictures and saved files, on their way to PiPilot ---
+	let offering, file, said, saidUntil, around = {}, drawn = '', looking = false;
+	/** Always there on the AI chat, and on other pages when asked for or when a file was saved. */
+	const trayShown = () => !!file || (mode === 'page' && (offering ?? FREE.test(state.url)));
+	const nameOf = path => path.split(/[\\/]/).at(-1);
+	function drawTray() {
+		const shown = trayShown();
+		share.setAttribute('aria-pressed', String(shown));
+		const key = shown && JSON.stringify([mode, file, said, around, FREE.test(state.url)]);
+		if (key === drawn) return;
+		drawn = key;
+		tray.hidden = !shown;
+		if (!shown) return;
+		const chip = (name, title, detail, onclick) => el('button', { class: 'chip', title: detail ? `${title}: ${detail}` : title, onclick }, icon(name, 15), el('strong', {}, title), detail && el('small', {}, detail));
+		const page = mode === 'page';
+		const { selection, answer, chat, pictures = [] } = page ? around : {};
+		const things = file ? [el('span', { class: 'saved' }, icon('file', 15), el('strong', {}, nameOf(file)), el('small', {}, `Saved in ${file.split(/[\\/]/).at(-2) || 'your files'}`)), chip('send', 'Send to PiPilot', '', () => host.postMessage({ type: 'file', path: file })), chip('outside', 'Show in folder', '', () => host.postMessage({ type: 'reveal', path: file }))] : [
+			selection && chip('text', 'Selection', selection, () => take('selection')),
+			answer && chip('spark', 'Last answer', answer, () => take('answer')),
+			...pictures.map(({ src, thumb }, index) => el('span', { class: 'picture', role: 'group', 'aria-label': `Picture ${index + 1}` }, el('button', { title: 'Send this picture to PiPilot', 'aria-label': `Send picture ${index + 1} to PiPilot`, onclick: () => grab(src, 'image') }, thumb ? el('img', { src: thumb, alt: '' }) : icon('image', 18)), el('button', { title: 'Save this picture in your project', 'aria-label': `Save picture ${index + 1} in your project`, onclick: () => grab(src, 'saveImage') }, icon('save', 14)))),
+			FREE.test(state.url) ? chat && chip('chat', 'Whole chat', '', () => take('page')) : chip('file', 'Page text', '', () => take('page')),
+		].filter(Boolean);
+		tray.replaceChildren(el('span', { class: 'label' }, file ? 'Downloaded' : 'Send to PiPilot'), el('div', { class: 'things' }, ...things, !things.length && el('small', {}, 'Answers and pictures from this chat show here. You can also select any text.')), el('span', { role: 'status' }, said), tool('close', 'Hide this bar', () => { if (file) file = undefined; else offering = false; drawTray(); }));
+	}
+	function tell(text) { said = text; clearTimeout(saidUntil); saidUntil = setTimeout(() => { said = undefined; drawTray(); }, 4000); drawTray(); }
+	async function look() {
+		if (looking || !trayShown() || mode !== 'page' || document.hidden) return;
+		looking = true;
+		const value = (await inPage({ action: 'look' }))?.value;
+		looking = false;
+		around = value ?? {}; drawTray();
+	}
+	setInterval(look, 900);
+	async function take(what) {
+		const text = (await inPage({ action: 'take', what }))?.value;
+		if (text) host.postMessage({ type: 'text', what, text, url: state.url, ai: FREE.test(state.url) }); else tell('That is not on the page any more.');
+	}
+	async function grab(src, type) {
+		tell('Getting the picture…');
+		await inPage({ action: 'grab', src });
+		let value;
+		for (let tries = 0; tries < 60; tries++) { value = (await inPage({ action: 'grabbed' }))?.value; if (value && !value.waiting) break; await new Promise(resolve => setTimeout(resolve, 200)); }
+		// The page may not read another site's picture; the extension can fetch it.
+		if (value?.data) host.postMessage({ type, data: value.data }); else if (/^https:/.test(src)) host.postMessage({ type, src }); else tell('This picture could not be read.');
+	}
+	/** Goes to a part of the AI chat, and puts the person's text in its box for them to send. */
+	async function useFree({ kind, text }) {
+		const names = { image: ['new image', 'create image'], voice: ['new voice chat', 'voice chat'] }[kind];
+		for (const until = Date.now() + 20_000; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 400))) {
+			if (mode !== 'page' || !FREE.test(state.url)) continue;
+			const request = names ? { action: 'press', names } : { action: 'fill', text };
+			if ((await inPage(request))?.value?.done) { site('focus'); return; }
+		}
+		if (text) tell('The page did not take your text. Copy it there yourself.');
 	}
 
 	// --- the side: console, history, bookmarks ---
@@ -211,7 +277,7 @@
 		return reply?.value ? { url: state.url, text: reply.value + (after > before ? `\n\n${after - before} new console errors. Use action "console" to read them.` : '') } : { error: reply?.error ?? 'The page did not answer.', url: state.url };
 	}
 
-	const commands = { address: () => { site('bar'); address.focus(); address.select(); }, reload: again, find: openFind, back: () => site('back'), forward: () => site('forward'), in: () => setZoom(zoom + 0.1), out: () => setZoom(zoom - 0.1), actual: () => setZoom(1), tools: () => mode === 'page' && site('inspect'), console: () => openSide(side === 'console' ? undefined : 'console') };
+	const commands = { address: () => { site('bar'); address.focus(); address.select(); }, reload: again, find: openFind, back: () => site('back'), forward: () => site('forward'), in: () => setZoom(zoom + 0.1), out: () => setZoom(zoom - 0.1), actual: () => setZoom(1), send: () => { if (mode === 'page') { offering = !trayShown(); drawTray(); look(); } }, tools: () => mode === 'page' && site('inspect'), console: () => openSide(side === 'console' ? undefined : 'console') };
 	const receive = {
 		setup(message) { script = message.script; },
 		library(message) { library = message.library; if (mode === 'home') home(); if (side && side !== 'console') drawSide(); show(); },
@@ -227,7 +293,10 @@
 			if (mode === 'page' && !message.loading && web.test(message.url) && (url !== message.url || title !== message.title || !message.loading)) host.postMessage({ type: 'visit', url: message.url, title: message.title });
 			show();
 		},
-		loaded() { lines.length = 0; drawSoon(); },
+		loaded() { lines.length = 0; around = {}; drawSoon(); },
+		free: message => useFree(message),
+		told: message => tell(message.text),
+		download(message) { if (message.path) { file = message.path; said = undefined; drawTray(); } else tell('The file could not be saved.'); },
 		console: message => log(message.level, message.text),
 		failed(message) { if (mode !== 'page') return; failedAt = message.url; say({ title: 'This page did not open', text: message.text, outside: web.test(message.url) && message.url }); },
 		open: message => host.postMessage({ type: 'open', address: message.url }),

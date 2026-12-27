@@ -68,7 +68,7 @@ function why(error) {
 	const text = String(error?.message ?? error);
 	process.stderr.write(`The prompt failed: ${text.slice(0, 1000)}\n`);
 	if (/model.*(chain|failed)|providers? failed|overloaded|\b50\d\b/i.test(text)) return "PiPilot's models are not answering right now. Your project and your sign-in are fine. Try again in a moment, or choose another model.";
-	if (/\b(402|429)\b|rate.?limit/i.test(text)) return 'You have reached the limit of your plan for today. It starts again at midnight UTC.';
+	if (/\b(402|429)\b|rate.?limit/i.test(text)) return 'You have reached the limit of your plan for today. It starts again at midnight UTC. Until then, Free AI in the browser can help.';
 	if (/\b401\b|unauthor/i.test(text)) return 'PiPilot did not accept your sign-in. Choose "Sign Out" from Show All Commands, then sign in again.';
 	if (/\b403\b/.test(text)) return 'Your plan does not include this.';
 	if (/fetch failed|network|socket|ECONN|ENOTFOUND|unable to connect/i.test(text)) return 'PiPilot could not be reached. Check your internet connection and try again.';

@@ -111,6 +111,14 @@ impl Site {
         self.emit(json!({ "type": "failed", "url": url, "text": text }));
     }
 
+    /// A file the person saved from the page: the toolbar offers it to the chat. `path` is None when it was not saved.
+    pub(super) fn downloaded(&self, path: Option<&std::path::Path>) {
+        self.emit(match path {
+            Some(path) => json!({ "type": "download", "path": path.to_string_lossy() }),
+            None => json!({ "type": "download" }),
+        });
+    }
+
     /// The person pressed into the page. On macOS the page is an element, and GPUI gives it the focus itself.
     #[cfg(not(target_os = "macos"))]
     pub(super) fn focused(&self) {
@@ -125,6 +133,15 @@ impl Site {
 /// An address a page may be sent to.
 pub(super) fn is_web(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+}
+
+/// `name` in `folder`, numbered when it is taken. A site picks the name, so only its last part counts.
+#[cfg(not(target_os = "windows"))]
+pub(super) fn free_name(folder: &std::path::Path, name: &str) -> PathBuf {
+    let name = std::path::Path::new(name).file_name().map_or_else(|| "download".into(), |name| name.to_string_lossy().trim_start_matches('.').to_owned());
+    let name = if name.is_empty() { "download".to_owned() } else { name };
+    let (stem, extension) = name.rsplit_once('.').map_or((name.as_str(), String::new()), |(stem, extension)| (stem, format!(".{extension}")));
+    std::iter::once(folder.join(&name)).chain((1..).map(|number| folder.join(format!("{stem} ({number}){extension}")))).find(|path| !path.exists()).expect("a free number")
 }
 
 /// Where the toolbar's page leaves room for the site, in its own pixels.
@@ -312,6 +329,27 @@ mod tests {
         let got = drain(&mut received);
         assert_eq!(got.len(), 2, "{got:?}");
         assert_eq!(got[1], json!({ "type": "open", "url": "https://a.b/new" }));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_saved_file_keeps_its_name_and_never_replaces_another() {
+        let folder = std::env::temp_dir().join(format!("pipilot-downloads-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (asked, saved) in [("cat.png", "cat.png"), ("cat.png", "cat (1).png"), ("../../.bashrc", "bashrc"), ("..", "download")] {
+            let path = free_name(&folder, asked);
+            assert_eq!(path, folder.join(saved));
+            std::fs::write(path, "").unwrap();
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_saved_file_is_reported_with_its_place() {
+        let (site, mut received) = site();
+        site.downloaded(Some(std::path::Path::new("/d/cat.png")));
+        site.downloaded(None);
+        assert_eq!(drain(&mut received), [json!({ "type": "download", "path": "/d/cat.png" }), json!({ "type": "download" })]);
     }
 
     #[test]

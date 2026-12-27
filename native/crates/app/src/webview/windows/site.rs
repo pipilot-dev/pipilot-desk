@@ -8,13 +8,14 @@ use gpui::{App, Window};
 use serde_json::{Value, json};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
-    COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT, CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2Controller,
+    COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT, CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_4, ICoreWebView2Controller,
     ICoreWebView2EnvironmentOptions, ICoreWebView2Settings2, ICoreWebView2Settings3,
 };
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CapturePreviewCompletedHandler, CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    DocumentTitleChangedEventHandler, ExecuteScriptCompletedHandler, FocusChangedEventHandler, HistoryChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
-    ProcessFailedEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler, take_pwstr,
+    DocumentTitleChangedEventHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FocusChangedEventHandler, HistoryChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    ProcessFailedEventHandler, SourceChangedEventHandler, StateChangedEventHandler, WebMessageReceivedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::E_POINTER;
 use windows::Win32::System::Com::{IStream, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET};
@@ -286,6 +287,30 @@ fn attach(host: &Rc<Host>, controller: ICoreWebView2Controller, site: &Rc<Site>)
                     opening.open(&url);
                 }
                 Ok(())
+            })),
+            &mut token,
+        )?;
+        let saving = site.clone();
+        // WebView2 saves to the person's downloads folder and shows its own list; the toolbar's bar takes its place.
+        webview.cast::<ICoreWebView2_4>()?.add_DownloadStarting(
+            &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                args.SetHandled(true)?;
+                let site = saving.clone();
+                args.DownloadOperation()?.add_StateChanged(
+                    &StateChangedEventHandler::create(Box::new(move |download, _| {
+                        let Some(download) = download else { return Ok(()) };
+                        let (mut state, mut path) = (COREWEBVIEW2_DOWNLOAD_STATE::default(), PWSTR::null());
+                        download.State(&mut state)?;
+                        download.ResultFilePath(&mut path)?;
+                        let path = take_pwstr(path);
+                        if state != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                            site.downloaded((state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED).then_some(std::path::Path::new(&path)));
+                        }
+                        Ok(())
+                    })),
+                    &mut 0,
+                )
             })),
             &mut token,
         )?;

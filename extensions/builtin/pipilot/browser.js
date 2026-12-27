@@ -11,6 +11,11 @@ const pageScript = fs.readFileSync(path.join(__dirname, 'media/page.js'), 'utf8'
 /** Where dev servers usually listen, for the start page. */
 const PORTS = [3000, 3001, 3333, 4173, 4200, 4321, 5173, 5174, 5500, 8000, 8080, 8081, 8888];
 const HISTORY = 400;
+/** The AI chat anyone can use without an account. */
+const FREE_AI = 'https://duck.ai/chat';
+const isFree = url => /^https:\/\/(www\.)?duck\.ai(\/|$)/i.test(url);
+const PICTURE = /^data:image\/(png|jpeg|webp|gif);base64,[\w+/=]+$/;
+const LARGEST = 20 * 1024 * 1024;
 
 /** The address as a URL: a bare host is a local server when it looks like one, and words are searched for. */
 function toUrl(address) {
@@ -35,6 +40,19 @@ const listens = (port, host) => new Promise(resolve => {
 	socket.setTimeout(250, () => end(false)).once('connect', () => end(true)).once('error', () => end(false));
 });
 
+/** A picture's data URL by its first bytes: what a site calls it does not count. */
+function pictureUrl(bytes) {
+	const hex = bytes.subarray(0, 12).toString('hex');
+	const type = hex.startsWith('89504e47') ? 'png' : hex.startsWith('ffd8ff') ? 'jpeg' : hex.startsWith('474946') ? 'gif' : /^52494646.{8}57454250/.test(hex) ? 'webp' : undefined;
+	return type && `data:image/${type};base64,${bytes.toString('base64')}`;
+}
+/** `name` in `folder`, numbered when it is taken. */
+function freeName(folder, name) {
+	const { name: stem, ext } = path.parse(name);
+	for (let number = 0; ; number++) { const file = path.join(folder, `${stem}${number ? ` (${number})` : ''}${ext}`); if (!fs.existsSync(file)) return file; }
+}
+const fenced = (text, language = '') => { const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(([run]) => run.length + 1))); return `${fence}${language}\n${text}\n${fence}\n`; };
+
 /** `app(root)` starts the project's web app: `{ child, url }`, or undefined when it has none. `toChat({ text, picture })`. */
 function createBrowser(context, { app, kill, toChat }) {
 	const tabs = new Set();
@@ -54,6 +72,51 @@ function createBrowser(context, { app, kill, toChat }) {
 		if (history[0]?.url === url && history[0].title === title) return;
 		await save('history', [{ url: url.slice(0, 2000), title: String(title ?? '').slice(0, 200), at: Date.now() }, ...history.filter(entry => entry.url !== url)].slice(0, HISTORY));
 	}
+	const folder = () => vscode.workspace.workspaceFolders?.find(({ uri }) => uri.scheme === 'file')?.uri.fsPath;
+	/** A picture the person chose on a page: its data, or the address the page itself may not read it from. */
+	async function picture({ data, src }) {
+		if (data) { if (PICTURE.test(data)) return data; throw new Error('This picture could not be read.'); }
+		if (!/^https:\/\//.test(src) || isLocal(src)) throw new Error('This picture could not be read.');
+		const response = await fetch(src, { signal: AbortSignal.timeout(20_000) });
+		if (!response.ok || Number(response.headers.get('content-length')) > LARGEST) throw new Error('This picture could not be loaded.');
+		const url = pictureUrl(Buffer.from(await response.arrayBuffer()));
+		if (!url) throw new Error('This picture could not be read.');
+		return url;
+	}
+	async function savePicture(message) {
+		const [, type, data] = /^data:image\/(\w+);base64,(.*)$/s.exec(await picture(message));
+		const root = folder();
+		const target = await vscode.window.showSaveDialog({ defaultUri: root && vscode.Uri.file(freeName(root, `picture.${type === 'jpeg' ? 'jpg' : type}`)), title: 'Save the Picture' });
+		if (!target) return;
+		await vscode.workspace.fs.writeFile(target, Buffer.from(data, 'base64'));
+		return `Saved as ${vscode.workspace.asRelativePath(target)}`;
+	}
+	/** A downloaded file for the chat: a picture as one, text as text, and any other as a copy in the project the agent can open. */
+	async function sendFile(file) {
+		const { size } = await fs.promises.stat(file);
+		const name = path.basename(file);
+		const small = size <= LARGEST ? await fs.promises.readFile(file) : undefined;
+		const url = small && pictureUrl(small);
+		if (url) { toChat({ picture: url }); return 'Added to the chat'; }
+		const text = small && size <= 60_000 && !small.includes(0) && small.toString('utf8');
+		if (text && !text.includes('\uFFFD')) { toChat({ text: `${name}:\n${fenced(text, path.extname(name).slice(1))}` }); return 'Added to the chat'; }
+		const root = folder();
+		if (!root) throw new Error('Open a folder first: this file is copied there for PiPilot.');
+		await fs.promises.mkdir(path.join(root, 'downloads'), { recursive: true });
+		const copy = freeName(path.join(root, 'downloads'), name);
+		await fs.promises.copyFile(file, copy, fs.constants.COPYFILE_EXCL);
+		const inProject = path.relative(root, copy).split(path.sep).join('/');
+		toChat({ text: `@${inProject} ` });
+		return `Copied to ${inProject}`;
+	}
+	/** Shows the AI chat: its open tab, the given empty one, or a new one. */
+	function freeAi({ kind = 'chat', text = '' } = {}, from) {
+		let tab = [...tabs].find(({ url }) => isFree(url));
+		const open = !!tab;
+		if (!tab) { tab = from && !from.url ? from : newTab(undefined, false); tab.go(FREE_AI); }
+		tab.panel.reveal(undefined, false);
+		if (!open || text || kind !== 'chat') tab.post({ type: 'free', kind, text });
+	}
 	async function servers(tab) {
 		const live = (await Promise.all(PORTS.map(async port => (await listens(port, '127.0.0.1') || await listens(port, '::1')) && port))).filter(Boolean);
 		tab.post({ type: 'servers', servers: live.map(port => ({ url: `http://localhost:${port}/`, title: `Port ${port}`, live: true })) });
@@ -72,6 +135,7 @@ function createBrowser(context, { app, kill, toChat }) {
 			waiting.set(id, value => { clearTimeout(timer); waiting.delete(id); resolve(value); });
 			tab.post({ type: 'use', id, request });
 		});
+		const tell = async work => { let text; try { text = await work(); } catch (error) { text = error.message; } tab.post({ type: 'told', text }); };
 		tab.go = address => {
 			try { const url = toUrl(address).href; tab.url = url; return tab.post({ type: 'load', url }); } catch (error) { return tab.post({ type: 'say', address, title: 'That is not a web address', text: error.message }); }
 		};
@@ -94,6 +158,12 @@ function createBrowser(context, { app, kill, toChat }) {
 				case 'bookmark': { const others = library().bookmarks.filter(({ url }) => url !== message.url); if (/^https?:\/\//.test(message.url)) save('bookmarks', message.on ? [...others, { url: message.url, title: message.title }] : others); break; }
 				case 'forget': save('history', []); break;
 				case 'shot': toChat({ picture: `data:image/png;base64,${message.data}` }); break;
+				case 'freeAi': freeAi({ kind: message.kind }, tab); break;
+				case 'text': toChat({ text: `${{ selection: 'From', answer: 'An answer from', page: message.ai ? 'A chat on' : 'The page' }[message.what]} ${message.ai ? 'Duck.ai' : message.url}:\n\n${String(message.text).slice(0, 60_000)}\n` }); tab.post({ type: 'told', text: 'Added to the chat' }); break;
+				case 'image': tell(async () => { toChat({ picture: await picture(message) }); return 'Added to the chat'; }); break;
+				case 'saveImage': tell(() => savePicture(message)); break;
+				case 'file': tell(() => sendFile(String(message.path))); break;
+				case 'reveal': vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(String(message.path))); break;
 				case 'fix': toChat({ text: `Fix these errors from ${message.url}:\n\`\`\`\n${String(message.text).slice(0, 4000)}\n\`\`\`\n` }); break;
 				case 'picked': toChat({ text: `This element on ${message.url}: \`${message.selector}\`${message.text ? `, showing “${message.text}”` : ''}\n\`\`\`html\n${message.html}\n\`\`\`\n` }); break;
 			}
@@ -101,7 +171,7 @@ function createBrowser(context, { app, kill, toChat }) {
 		tab.home = focus => { tab.post({ type: 'home' }); if (focus) tab.post({ type: 'command', name: 'address' }); servers(tab); };
 		const nonce = crypto.randomBytes(16).toString('base64url');
 		const uri = name => webview.asWebviewUri(vscode.Uri.joinPath(media, name));
-		webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'"><link rel="stylesheet" href="${uri('browser.css')}"></head><body><script nonce="${nonce}" src="${uri('render.js')}"></script><script nonce="${nonce}" src="${uri('browser.js')}"></script></body></html>`;
+		webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'"><link rel="stylesheet" href="${uri('browser.css')}"></head><body><script nonce="${nonce}" src="${uri('render.js')}"></script><script nonce="${nonce}" src="${uri('browser.js')}"></script></body></html>`;
 		tab.post({ type: 'setup', script: pageScript });
 		tab.post({ type: 'library', library: library() });
 		if (address) tab.go(address);
@@ -165,9 +235,9 @@ function createBrowser(context, { app, kill, toChat }) {
 
 	const command = name => last?.panel.active && last.post({ type: 'command', name });
 	return {
-		open, use, command, newTab: () => newTab(undefined, false).home(true),
+		open, use, command, freeAi, newTab: () => newTab(undefined, false).home(true),
 		visible: () => [...tabs].find(({ panel }) => panel.visible)?.panel,
 		dispose: () => { for (const { panel } of [...tabs]) panel.dispose(); },
 	};
 }
-module.exports = { createBrowser, toUrl, isLocal, siteOf };
+module.exports = { createBrowser, toUrl, isLocal, siteOf, fenced };

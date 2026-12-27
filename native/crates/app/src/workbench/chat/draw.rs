@@ -89,6 +89,7 @@ impl Chat {
                     }))),
                     row("code", "Selected code", "", false, act(|chat, _, cx| chat.post(json!({ "type": "addSelection" }), cx))),
                     row("phone", "Open a preview", "", false, act(|chat, _, cx| chat.command("pipilot.preview", cx))),
+                    row("spark", "Free AI", "In the browser, no account", false, act(|chat, _, cx| chat.command("pipilot.freeAi", cx))),
                     row("computer", "Computer use", if on { "On: click to turn off" } else { "Off: let PiPilot use other apps" }, on, act(move |chat, _, cx| chat.post(json!({ "type": "computerUse", "value": !on }), cx))),
                 ];
                 if self.can_go_to_cloud() {

@@ -85,6 +85,8 @@ The browser tab is two views. An extension webview draws its toolbar and own pag
 - The toolbar talks to its website through messages that start with `{"site":true,`. They stop in `run_site_request` and never reach the extension host. Only the panel of view type `pipilot.browser` of the `pipilot.pipilot` extension gets a website.
 - What the website reports comes back on the `site` channel (`Site::emit`) and is passed to the toolbar as a message.
 - Each platform makes the page in its own file, `app/src/webview/{linux,macos,windows}/site.rs`, with `site`, `go`, `back`, `forward`, `reload`, `stop`, `set_page_zoom`, `set_user_agent`, `evaluate_for` and `picture`.
+- A file the person saves goes to their downloads folder, and `Site::downloaded` tells the toolbar, which offers it to the chat.
+- The bar under the page (`drawTray`) asks the page about once a second what can go to the chat, while it shows (`look` in `media/page.js`). It sends something only when the person presses it. Free AI is Duck.ai's own page: the IDE opens it, presses its New Image or New Voice Chat button, or puts text in its box, and never sends a message there.
 - A website has no host page to hand the workbench's shortcuts back. On Linux `site::leaves_key` says which keys the workbench takes from it.
 
 **Invariant:** a website is not trusted. It has no bridge, no resource handler, no registered scheme and no loosened mixed content rule, and its profile (`<user data>/Browser`, WebKit's default store on macOS) is not shared with extension webviews. It can send console text only: `Site::console` takes a level from a fixed list and a string, and the toolbar shows it as text. The toolbar's scripts run in an isolated world, except on Windows, where WebView2 has none.

@@ -42,6 +42,69 @@
 		return `Page: ${document.title || '(no title)'}\nAddress: ${location.href}\nSize: ${innerWidth} x ${innerHeight}${scrollY > 4 ? `, scrolled ${Math.round(scrollY)} px down` : ''}${more > 4 ? `, ${Math.round(more)} px more below` : ''}\n\n${lines.join('\n') || '(nothing is shown yet)'}${size > 14_000 ? '\n… the page has more.' : ''}`;
 	}
 
+	/** A part of the page as Markdown, so code stays code when it reaches the chat. */
+	function markdown(node) {
+		if (node.nodeType === 3) return node.data.replace(/\s+/g, ' ');
+		if (node.nodeType !== 1 || node.matches('button,svg,script,style,noscript,textarea,input,[role=button],[aria-hidden=true]') || getComputedStyle(node).display === 'none') return '';
+		const name = node.localName;
+		if (name === 'pre') {
+			const code = node.querySelector('code') ?? node;
+			const text = code.textContent.replace(/\n+$/, '');
+			const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(([run]) => run.length + 1)));
+			return `\n\n${fence}${/language-([\w+#-]+)/.exec(`${code.className} ${node.className}`)?.[1] ?? ''}\n${text}\n${fence}\n\n`;
+		}
+		if (name === 'code') return `\`${node.textContent}\``;
+		if (name === 'br') return '\n';
+		if (name === 'img') return '';
+		if (name === 'tr') return `${[...node.children].map(cell => clean(cell.innerText)).join(' | ')}\n`;
+		const inner = [...(node.shadowRoot ?? node).childNodes].map(markdown).join('');
+		if (!inner.trim()) return inner && ' ';
+		if (/^h[1-6]$/.test(name)) return `\n\n${'#'.repeat(+name[1])} ${inner.trim()}\n\n`;
+		if (name === 'li') return `\n${node.parentElement?.localName === 'ol' ? `${[...node.parentElement.children].indexOf(node) + 1}.` : '-'} ${inner.trim().replace(/\n/g, '\n  ')}`;
+		if (name === 'strong' || name === 'b') return `**${inner.trim()}**`;
+		if (name === 'a' && /^https?:/.test(node.href)) return `[${inner.trim()}](${node.href})`;
+		return /^(p|ul|ol|table|blockquote|section|article)$/.test(name) ? `\n\n${inner.trim()}\n\n` : /^(block|flex|grid|list-item)$/.test(getComputedStyle(node).display) ? `\n${inner.trim()}\n` : inner;
+	}
+	const written = node => markdown(node).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+
+	// --- an AI chat's page. Duck.ai marks the copy button of each message with whose it is. ---
+	const MINE = '[data-copyairesponse=false]', ITS = '[data-copyairesponse]:not([data-copyairesponse=false])';
+	/** The message a copy button belongs to: the nearest part around it that has text, and no other message. */
+	function messageOf(mark) {
+		for (let node = mark.parentElement; node && node !== document.body; node = node.parentElement) {
+			if (node.querySelectorAll('[data-copyairesponse]').length > 1) return;
+			if (node.querySelector('p,pre,li,h1,h2,h3,h4,table')) return node;
+		}
+	}
+	const answers = () => [...document.querySelectorAll(ITS)].map(messageOf).filter(Boolean);
+	function conversation() {
+		const said = [...document.querySelectorAll('[data-copyairesponse]')].map(mark => [mark.matches(MINE) ? 'Me' : 'AI', messageOf(mark)]).filter(([, node]) => node);
+		return said.length ? said.map(([who, node]) => `**${who}:** ${written(node)}`).join('\n\n') : written(document.querySelector('main,article,[role=main]') ?? document.body);
+	}
+	const chosen = () => { const field = document.activeElement; return /^(textarea|input)$/.test(field?.localName) && field.type !== 'password' && field.selectionEnd > field.selectionStart ? field.value.slice(field.selectionStart, field.selectionEnd) : String(getSelection() ?? ''); };
+	/** The newest large pictures. */
+	function pictures() {
+		const seen = new Set();
+		return [...document.images].filter(image => image.complete && image.naturalWidth >= 200 && image.naturalHeight >= 200 && image.getBoundingClientRect().width >= 90 && visible(image) && !/\.svg(\?|$)|^data:image\/svg/i.test(image.currentSrc) && !seen.has(image.currentSrc) && seen.add(image.currentSrc)).slice(-4).reverse();
+	}
+	/** The picture as a data URL, no wider than `most`; it throws when the picture is another site's. */
+	function draw(image, most, type) {
+		const scale = Math.min(1, most / Math.max(image.naturalWidth, image.naturalHeight));
+		const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(image.naturalWidth * scale), height: Math.round(image.naturalHeight * scale) });
+		canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+		return canvas.toDataURL(type, 0.8);
+	}
+	function thumb(image) {
+		store.thumbs ??= new Map();
+		const src = image.currentSrc;
+		if (!store.thumbs.has(src)) { let small = ''; try { small = draw(image, 96, 'image/jpeg'); } catch { /* another site's picture: the bar shows an icon */ } store.thumbs.set(src, small); }
+		return store.thumbs.get(src);
+	}
+	async function fetched(src) {
+		const blob = await (await fetch(src)).blob();
+		return new Promise((resolve, reject) => { const reader = Object.assign(new FileReader(), { onload: () => resolve(reader.result), onerror: () => reject(reader.error) }); reader.readAsDataURL(blob); });
+	}
+
 	const target = ref => { const node = store.items.get(ref)?.deref(); if (!node?.isConnected) throw new Error(`There is no control ${ref ?? ''} on this page now. Look at the screen again.`); return node; };
 	const mouse = (node, type) => { const box = node.getBoundingClientRect(); const init = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: /down$/.test(type) ? 1 : 0, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }; node.dispatchEvent(/^pointer/.test(type) ? new PointerEvent(type, { ...init, isPrimary: true, pointerId: 1, pointerType: 'mouse' }) : new MouseEvent(type, init)); };
 	const key = (node, name) => ['keydown', 'keypress', 'keyup'].map(type => node.dispatchEvent(new KeyboardEvent(type, { key: name, code: name, keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true })))[0];
@@ -118,6 +181,38 @@
 		},
 		picked() { const value = store.picked; store.picked = undefined; return value ?? { waiting: !!store.stop }; },
 		unpick() { store.stop?.(); },
+		/** What of this page can go to the chat now. */
+		look() {
+			const answer = answers().at(-1);
+			return { selection: short(chosen(), 60), answer: answer && short(answer.innerText, 60), chat: document.querySelectorAll('[data-copyairesponse]').length > 2, pictures: pictures().map(image => ({ src: image.currentSrc, thumb: thumb(image) })) };
+		},
+		take({ what }) {
+			const answer = what === 'answer' && answers().at(-1);
+			const text = what === 'selection' ? chosen().trim() : what === 'answer' ? answer && written(answer) : conversation();
+			return text ? text.slice(0, 60_000) : null;
+		},
+		// Reading a picture can take a while: `grabbed` has it once it is there.
+		grab({ src }) {
+			const image = [...document.images].find(one => one.currentSrc === src);
+			store.grabbed = undefined;
+			let drawn;
+			try { drawn = image && draw(image, 4096, 'image/png'); } catch { /* another site's picture */ }
+			if (drawn) store.grabbed = { data: drawn }; else fetched(src).then(data => { store.grabbed = { data }; }, () => { store.grabbed = { failed: true }; });
+		},
+		grabbed() { return store.grabbed ?? { waiting: true }; },
+		/** Presses the first button that carries one of these names. */
+		press({ names }) {
+			const button = [...document.querySelectorAll('button,a[href],[role=button]')].find(node => names.some(name => clean(node.innerText || node.textContent).toLowerCase().startsWith(name)));
+			button?.click();
+			return { done: !!button };
+		},
+		/** Puts text in the page's message box, for the person to send. */
+		fill({ text }) {
+			const box = [...document.querySelectorAll('textarea,[contenteditable=""],[contenteditable=true]')].find(node => !node.disabled && visible(node));
+			if (!box) return { done: false };
+			if (text) { actions.type({ ref: refOf(box), text: (box.value ?? '') + text }); box.scrollTop = box.scrollHeight; }
+			return { done: true };
+		},
 	};
 	try { return JSON.stringify({ value: actions[request.action]?.(request) ?? null }); } catch (error) { return JSON.stringify({ error: error.message }); }
 })

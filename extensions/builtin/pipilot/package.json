@@ -35,6 +35,9 @@
 			{ "command": "pipilot.preview", "title": "Open Preview", "category": "PiPilot", "icon": "$(device-mobile)" },
 			{ "command": "pipilot.browser", "title": "Browser", "category": "PiPilot", "icon": "$(globe)" },
 			{ "command": "pipilot.browser.newTab", "title": "New Browser Tab", "category": "PiPilot" },
+			{ "command": "pipilot.freeAi", "title": "Free AI", "category": "PiPilot", "icon": "$(sparkle)" },
+			{ "command": "pipilot.freeAi.ask", "title": "Ask Free AI", "category": "PiPilot" },
+			{ "command": "pipilot.browser.send", "title": "Browser: Send to PiPilot", "category": "PiPilot", "enablement": "activeWebviewPanelId == 'pipilot.browser'" },
 			{ "command": "pipilot.browser.address", "title": "Browser: Go to Address", "category": "PiPilot", "enablement": "activeWebviewPanelId == 'pipilot.browser'" },
 			{ "command": "pipilot.browser.reload", "title": "Browser: Reload Page", "category": "PiPilot", "enablement": "activeWebviewPanelId == 'pipilot.browser'" },
 			{ "command": "pipilot.browser.find", "title": "Browser: Find on Page", "category": "PiPilot", "enablement": "activeWebviewPanelId == 'pipilot.browser'" },
@@ -74,10 +77,11 @@
 				{ "command": "pipilot.terminal", "group": "navigation@3" },
 				{ "command": "pipilot.toggleChat", "group": "navigation@4" }
 			],
-			"editor/context": [{ "command": "pipilot.edit", "when": "editorTextFocus && !editorReadonly", "group": "1_modification@8" }, { "command": "pipilot.addSelection", "when": "editorHasSelection", "group": "1_modification@9" }]
+			"editor/context": [{ "command": "pipilot.edit", "when": "editorTextFocus && !editorReadonly", "group": "1_modification@8" }, { "command": "pipilot.addSelection", "when": "editorHasSelection", "group": "1_modification@9" }, { "command": "pipilot.freeAi.ask", "when": "editorHasSelection", "group": "1_modification@10" }]
 		},
 		"keybindings": [
 			{ "command": "pipilot.browser", "key": "ctrl+alt+b", "mac": "cmd+alt+b" },
+			{ "command": "pipilot.freeAi", "key": "ctrl+alt+i", "mac": "cmd+alt+i" },
 			{ "command": "pipilot.phone", "key": "ctrl+alt+m", "mac": "cmd+alt+m" },
 			{ "command": "pipilot.terminal", "key": "ctrl+alt+t", "mac": "cmd+alt+t" },
 			{ "command": "pipilot.toggleChat", "key": "ctrl+alt+c", "mac": "cmd+alt+c" },

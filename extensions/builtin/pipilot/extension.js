@@ -8,6 +8,7 @@ const readline = require('node:readline');
 const Changes = require('./changes.js');
 const ChatHost = require('./chat-host.js');
 const ide = require('./ide.js');
+const { fenced } = require('./browser.js');
 const preview = require('./preview.js');
 const Computer = require('./computer.js');
 const Cloud = require('./cloud.js');
@@ -230,7 +231,7 @@ exports.activate = context => {
 				else vscode.window.showInformationMessage('Select some code in the editor first.');
 				break;
 			}
-			case 'command': if (['pipilot.newChat', 'pipilot.preview', 'pipilot.openInTab', 'pipilot.openInSide', 'pipilot.signOut', 'workbench.action.files.openFolder', 'workbench.trust.manage'].includes(message.command)) vscode.commands.executeCommand(message.command); break;
+			case 'command': if (['pipilot.newChat', 'pipilot.preview', 'pipilot.freeAi', 'pipilot.openInTab', 'pipilot.openInSide', 'pipilot.signOut', 'workbench.action.files.openFolder', 'workbench.trust.manage'].includes(message.command)) vscode.commands.executeCommand(message.command); break;
 			case 'openExternal': if (/^https:\/\//.test(message.url)) vscode.env.openExternal(vscode.Uri.parse(message.url)); break;
 			case 'copy': vscode.env.clipboard.writeText(String(message.text)); break;
 			case 'insert': await insertCode(String(message.text)); break;
@@ -294,7 +295,13 @@ exports.activate = context => {
 		// The buttons at the top right of the window.
 		vscode.commands.registerCommand('pipilot.browser', () => browser.open(root).catch(error => output.appendLine(error.message))),
 		vscode.commands.registerCommand('pipilot.browser.newTab', browser.newTab),
-		...['address', 'reload', 'find', 'back', 'forward', 'in', 'out', 'actual', 'tools', 'console'].map(name => vscode.commands.registerCommand(`pipilot.browser.${name}`, () => browser.command(name))),
+		vscode.commands.registerCommand('pipilot.freeAi', () => browser.freeAi()),
+		vscode.commands.registerCommand('pipilot.freeAi.ask', () => {
+			const editor = vscode.window.activeTextEditor;
+			if (!editor || editor.selection.isEmpty) { browser.freeAi(); return; }
+			browser.freeAi({ text: `\n\n${path.basename(editor.document.uri.path)}:\n${fenced(editor.document.getText(editor.selection), editor.document.languageId)}` });
+		}),
+		...['address', 'reload', 'find', 'back', 'forward', 'in', 'out', 'actual', 'tools', 'console', 'send'].map(name => vscode.commands.registerCommand(`pipilot.browser.${name}`, () => browser.command(name))),
 		vscode.commands.registerCommand('pipilot.phone', () => {
 			if (root && !vscode.workspace.isTrusted) { vscode.commands.executeCommand('workbench.trust.manage'); return; }
 			preview.openPhone(root).catch(error => output.appendLine(error.message));

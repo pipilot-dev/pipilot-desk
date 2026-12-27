@@ -1,21 +1,23 @@
 //! A website in a WKWebView (`super::super::site`): WebKit's default data store, so signing in to a site lasts, and none
 //! of the extension webviews' scheme handlers, content rules or bridge.
 
+use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use block2::{DynBlock, RcBlock};
 use gpui::{App, Window};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_foundation::{NSDictionary, NSError, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSRect, NSString, NSURL, NSURLRequest};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
+use objc2_foundation::{NSData, NSDictionary, NSError, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSRect, NSString, NSURL, NSURLRequest, NSURLResponse};
 use objc2_web_kit::{
-    WKContentWorld, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKScriptMessage, WKScriptMessageHandler, WKUIDelegate, WKUserContentController,
+    WKContentWorld, WKDownload, WKDownloadDelegate, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKScriptMessage, WKScriptMessageHandler, WKUIDelegate, WKUserContentController,
     WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWindowFeatures,
 };
 use serde_json::{Value, json};
 
-use super::super::site::{CONSOLE_HANDLER, Site, WORLD, console_script, is_web};
+use super::super::site::{CONSOLE_HANDLER, Site, WORLD, console_script, free_name, is_web};
 use super::{Native, View, set_inspectable};
 
 /// What the toolbar shows of the page, watched for changes.
@@ -25,6 +27,8 @@ const ENDED: [isize; 2] = [-999, 102];
 
 pub(super) struct WatcherState {
     site: Rc<Site>,
+    /// The files being saved, and where.
+    downloads: RefCell<Vec<(Retained<WKDownload>, PathBuf)>>,
 }
 
 define_class!(
@@ -88,20 +92,50 @@ define_class!(
             let url = address(action);
             // Another app's address (`mailto:`), or a local file, has no place here.
             let stays = is_web(&url) || ["about:", "blob:", "data:"].iter().any(|scheme| url.starts_with(scheme));
-            decide.call((if stays { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
+            // SAFETY: a getter on the main thread.
+            let saves = unsafe { action.shouldPerformDownload() };
+            decide.call((if !stays { WKNavigationActionPolicy::Cancel } else if saves { WKNavigationActionPolicy::Download } else { WKNavigationActionPolicy::Allow },));
+        }
+
+        #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
+        fn link_saves(&self, _view: &WKWebView, _action: &WKNavigationAction, download: &WKDownload) {
+            // SAFETY: main thread; the view outlives the download's delegate, which WebKit holds weakly.
+            unsafe { download.setDelegate(Some(ProtocolObject::from_ref(self))) };
+        }
+
+        #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
+        fn page_saves(&self, _view: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
+            // SAFETY: as above.
+            unsafe { download.setDelegate(Some(ProtocolObject::from_ref(self))) };
         }
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
-        fn decide_response(&self, view: &WKWebView, response: &WKNavigationResponse, decide: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
-            // SAFETY: getters on the main thread.
-            let (shows, main) = unsafe { (response.canShowMIMEType(), response.isForMainFrame()) };
-            if !shows && main {
-                // SAFETY: as above.
-                let url = unsafe { response.response() }.URL().and_then(|url| url.absoluteString()).map(|url| url.to_string()).unwrap_or_default();
-                self.ivars().site.failed(&url, "This is a file to download. Open it in your browser to save it.");
-            }
-            decide.call((if shows { WKNavigationResponsePolicy::Allow } else { WKNavigationResponsePolicy::Cancel },));
-            let _ = view;
+        fn decide_response(&self, _view: &WKWebView, response: &WKNavigationResponse, decide: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
+            // SAFETY: a getter on the main thread.
+            let shows = unsafe { response.canShowMIMEType() };
+            decide.call((if shows { WKNavigationResponsePolicy::Allow } else { WKNavigationResponsePolicy::Download },));
+        }
+    }
+
+    // SAFETY: the signatures are the protocol's.
+    unsafe impl WKDownloadDelegate for Watcher {
+        #[unsafe(method(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:))]
+        fn save_to(&self, download: &WKDownload, _response: &NSURLResponse, name: &NSString, done: &DynBlock<dyn Fn(*mut NSURL)>) {
+            let folder = crate::home_dir().unwrap_or_default().join("Downloads");
+            let path = free_name(&folder, &name.to_string());
+            let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+            self.ivars().downloads.borrow_mut().push((download.retain(), path));
+            done.call((Retained::as_ptr(&url).cast_mut(),));
+        }
+
+        #[unsafe(method(downloadDidFinish:))]
+        fn saved(&self, download: &WKDownload) {
+            self.end_download(download, true);
+        }
+
+        #[unsafe(method(download:didFailWithError:resumeData:))]
+        fn not_saved(&self, download: &WKDownload, _error: &NSError, _resume: Option<&NSData>) {
+            self.end_download(download, false);
         }
     }
 
@@ -123,9 +157,15 @@ fn address(action: &WKNavigationAction) -> String {
 
 impl Watcher {
     fn new(mtm: MainThreadMarker, site: Rc<Site>) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(WatcherState { site });
+        let this = Self::alloc(mtm).set_ivars(WatcherState { site, downloads: RefCell::default() });
         // SAFETY: NSObject's `init`.
         unsafe { msg_send![super(this), init] }
+    }
+
+    fn end_download(&self, download: &WKDownload, saved: bool) {
+        let mut downloads = self.ivars().downloads.borrow_mut();
+        let path = downloads.iter().position(|(one, _)| std::ptr::eq(&raw const **one, download)).map(|at| downloads.remove(at).1);
+        self.ivars().site.downloaded(path.as_deref().filter(|_| saved));
     }
 
     fn report(&self, view: &WKWebView) {
