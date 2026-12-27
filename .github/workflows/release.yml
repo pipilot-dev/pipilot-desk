@@ -7,7 +7,10 @@ name: Release
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+.[0-9]+']
+  # A trial run: builds the packages without a release.
   workflow_dispatch:
+    inputs:
+      systems: { description: Which systems to build, default: linux macos windows }
 
 permissions:
   contents: read
@@ -27,6 +30,7 @@ jobs:
 
   linux:
     needs: check
+    if: github.ref_type == 'tag' || contains(inputs.systems, 'linux')
     # The oldest Ubuntu that has WebKitGTK 4.1: what is built here runs on it and on everything newer.
     runs-on: ubuntu-22.04${{ matrix.suffix }}
     timeout-minutes: 180
@@ -48,7 +52,8 @@ jobs:
         run: |
           sudo fallocate -l 16G /swapfile2 && sudo chmod 600 /swapfile2
           sudo mkswap /swapfile2 && sudo swapon /swapfile2
-      - run: cargo build --release -p app --locked
+      # Ubuntu 22.04's SQLite is older than the app needs: its own is built in.
+      - run: cargo build --release -p app --locked --features storage/bundled-sqlite
         working-directory: native
         env: { CARGO_PROFILE_RELEASE_DEBUG: 'false' }
       - run: port/tools/linux/package-linux
@@ -70,10 +75,13 @@ jobs:
 
   macos:
     needs: check
+    if: github.ref_type == 'tag' || contains(inputs.systems, 'macos')
     runs-on: macos-26
     timeout-minutes: 180
     strategy:
       fail-fast: false
+      # One after the other: GitHub drops a job that finds no free Mac within 15 minutes, and two at once rarely do.
+      max-parallel: 1
       matrix: { arch: [arm64, x64] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -157,6 +165,7 @@ jobs:
 
   windows:
     needs: check
+    if: github.ref_type == 'tag' || contains(inputs.systems, 'windows')
     runs-on: windows-latest
     timeout-minutes: 240
     defaults: { run: { shell: bash } }
