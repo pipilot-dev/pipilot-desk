@@ -79,7 +79,7 @@ try {
 		`pkgname = ${name}`,
 		`pkgbase = ${name}`,
 		`pkgver = ${version}`,
-		'pkgdesc = Visual Studio Code, rebuilt in Rust',
+		'pkgdesc = Light, fast code editor with an AI agent built in',
 		'url = https://github.com/pipilot-dev/pipilot-desk',
 		`builddate = ${buildDate}`,
 		'packager = PiPilot <support@pipilot.dev>',

@@ -87,9 +87,9 @@ try {
 		'Maintainer: PiPilot <support@pipilot.dev>',
 		'Homepage: https://github.com/pipilot-dev/pipilot-desk',
 		`Installed-Size: ${installedSize}`,
-		'Description: Visual Studio Code, rebuilt in Rust',
-		` ${product.nameLong} is a Rust and GPUI port of Visual Studio Code: the same editor,`,
-		' workbench and extensions, as a native app without Electron.',
+		'Description: Light, fast code editor with an AI agent built in',
+		` ${product.nameLong} is a native editor that runs VS Code extensions. Its agent writes`,
+		' code, uses the built-in browser and can go on with the work in the cloud.',
 	].join('\n') + '\n');
 
 	rmSync(out, { force: true });

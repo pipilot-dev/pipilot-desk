@@ -20,6 +20,9 @@ inputs:
 runs:
   using: composite
   steps:
+    # For the cache key: native modules built on a newer Ubuntu do not load on an older one.
+    - shell: bash
+      run: echo "IMAGE_OS=$ImageOS" >> "$GITHUB_ENV"
     - name: System packages
       if: runner.os == 'Linux'
       # port/tools/linux/Dockerfile's list; source mode (clippy) skips Mesa Vulkan, Xvfb and node native module headers.
@@ -29,8 +32,11 @@ runs:
       env:
         UPSTREAM_MODE: ${{ inputs.upstream-mode }}
       run: |
-        sudo sed -i 's#mirror+file:/etc/apt/apt-mirrors.txt#http://archive.ubuntu.com/ubuntu/#' /etc/apt/sources.list.d/ubuntu.sources
-        if [[ $RUNNER_ARCH == X64 ]] && ! grep -q archive.ubuntu.com /etc/apt/sources.list.d/ubuntu.sources; then
+        # Ubuntu 22.04 lists its sources in /etc/apt/sources.list.
+        sources=/etc/apt/sources.list.d/ubuntu.sources
+        [[ -f $sources ]] || sources=/etc/apt/sources.list
+        sudo sed -i 's#mirror+file:/etc/apt/apt-mirrors.txt#http://archive.ubuntu.com/ubuntu/#' $sources
+        if [[ $RUNNER_ARCH == X64 ]] && ! grep -q archive.ubuntu.com $sources; then
           echo "::warning::apt sources changed layout, still on the image's mirror"
         fi
         pkgs=(pkg-config clang libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-x11-dev libssl-dev libzstd-dev libdbus-1-dev libwebkit2gtk-4.1-dev libsecret-1-dev)
@@ -141,7 +147,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: upstream
-        key: upstream-1.151.0-pnpm12.26.0-node24-${{ inputs.macos-reference == 'true' && 'electron' || 'trimmed' }}-${{ runner.os }}-${{ runner.arch }}
+        key: upstream-1.151.0-pnpm12.26.0-node24-${{ inputs.macos-reference == 'true' && 'electron' || 'trimmed' }}-${{ runner.os }}-${{ runner.arch }}-${{ env.IMAGE_OS }}
     - name: VS Code 1.151.0
       if: inputs.upstream-mode == 'full' && steps.upstream.outputs.cache-hit != 'true'
       shell: bash
