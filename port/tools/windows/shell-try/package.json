@@ -1,0 +1,1 @@
+{ "name": "shell-try", "publisher": "pipilot", "version": "1.0.0", "engines": { "vscode": "^1.120.0" }, "main": "./extension.js", "activationEvents": ["*"] }
