@@ -3,7 +3,7 @@
 
 // The events that make up the conversation; the rest is state, of which only the latest counts.
 const STORY = new Set(['user', 'text', 'tool', 'toolResult', 'permission', 'question', 'answered', 'error', 'notice', 'end']);
-const STATE = new Set(['account', 'usage', 'skills', 'sessions', 'changes', 'autoApprove', 'computerUse', 'signInUrl', 'title', 'cloud']);
+const STATE = new Set(['account', 'usage', 'skills', 'sessions', 'changes', 'autoApprove', 'computerUse', 'signInUrl', 'title', 'free', 'models', 'cloud']);
 
 module.exports = class ChatHost {
 	constructor(onMessage) {

@@ -11,6 +11,10 @@ const edits: [RegExp, string, string][] = [
 	[/PiPilotAgent\.js$/, 'mcpServers: { ...mcp.servers, ', 'mcpServers: { ...mcp.servers, ...this.opts.mcpServers, '],
 	[/PiPilotAgent\.js$/, 'pipilot: pipilotTools(this.opts.cwd) },', '...(this.opts.accountTools ? { pipilot: pipilotTools(this.opts.cwd) } : {}) },'],
 	[/PiPilotAgent\.js$/, "headers: { 'x-pp-sdk': '1' },", "headers: this.opts.headers ?? { 'x-pp-sdk': '1' }, retry: { maxAttempts: 3 },"],
+	// The free AI and the person's own models work without a PiPilot account.
+	[/PiPilotAgent\.js$/, 'const session = await currentSession();', "const session = this.opts.withoutAccount ? { access_token: '' } : await currentSession();"],
+	[/PiPilotAgent\.js$/, 'streamChat: (messages, opts) => base.streamChat(', 'streamChat: (messages, opts) => this.opts.ownModel?.(messages, opts) ?? base.streamChat('],
+	[/PiPilotAgent\.js$/, 'canUseTool,\n                    // MCP', 'canUseTool, ...(this.opts.contextLimit ? { contextLimit: this.opts.contextLimit } : {}),\n                    // MCP'],
 	[/PiPilotAgent\.js$/, 'includePartialMessages: true,', 'includePartialMessages: true, messageQueue: this.opts.messageQueue,'],
 	[/PiPilotAgent\.js$/, "message: 'The user declined this action.'", "message: result?.message ?? 'The user declined this action.'"],
 	// The MCP client copies its headers once; ours change when the session is refreshed.

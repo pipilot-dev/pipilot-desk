@@ -44,6 +44,13 @@ export function chained(command) {
 	}).join('\n');
 }
 
+/** Windows PowerShell writes its errors as XML when a program reads them: the words of it. */
+export function plainErrors(output) {
+	return output.replace(/#< CLIXML\s*(<Objs[\s\S]*?<\/Objs>)?/g, (_, xml = '') => [...xml.matchAll(/<S S="(?:Error|Warning)">([\s\S]*?)<\/S>/g)]
+		.map(([, text]) => text.replace(/_x([0-9A-F]{4})_/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))).join('')
+		.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&').replace(/\r\n/g, '\n'));
+}
+
 /** What cmd.exe says when it could not run a line, unlike a program that ran and failed. */
 const NOT_RUN = /is not recognized as an internal or external command|was unexpected at this time|syntax (of the command )?is incorrect|input line is too long|\[failed to start /i;
 
@@ -58,7 +65,7 @@ function start(way, line, { cwd, env, timeoutMs }) {
 			over = true;
 			clearTimeout(timer);
 			if (held !== undefined) { fs.closeSync(held); try { output = fs.readFileSync(told, 'utf8') + output; fs.rmSync(told, { force: true }); } catch { /* a program it left running still writes there */ } }
-			resolve({ output: output.trimEnd(), exitCode });
+			resolve({ output: plainErrors(output).trimEnd(), exitCode });
 		};
 		try {
 			if (told) held = fs.openSync(told, 'w');

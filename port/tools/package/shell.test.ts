@@ -1,6 +1,6 @@
 // Commands of the agent on Windows. What a real cmd.exe does with them, port/tools/windows/try-shell.ps1 checks there.
 import { expect, test } from 'bun:test';
-import { chained, oneLine, windowsShell } from '../../../extensions/pipilot-engine/shell.mjs';
+import { chained, oneLine, plainErrors, windowsShell } from '../../../extensions/pipilot-engine/shell.mjs';
 
 const where = { cwd: import.meta.dir, env: process.env as Record<string, string> };
 const sh = (name: string, more = {}) => ({ name, file: () => '/bin/sh', args: (line: string) => ['-c', line], ...more });
@@ -54,4 +54,10 @@ test('commands joined for cmd.exe say the same in PowerShell', () => {
 	expect(chained('npm test')).toBe('npm test');
 	expect(chained('cd app && npm ci && npm test')).toBe('cd app; if ($?) { npm ci; if ($?) { npm test } }');
 	expect(chained('npm test || echo "a && b"')).toBe('npm test; if (-not $?) { echo "a && b" }');
+});
+
+test('the errors of PowerShell are words, not XML', () => {
+	const xml = '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><S S="Error">foo : not &lt;known&gt;_x000D__x000A_</S><S S="Error">At line:3_x000D__x000A_</S></Objs>';
+	expect(plainErrors(`before\n${xml}`)).toBe('before\nfoo : not <known>\nAt line:3\n');
+	expect(plainErrors('plain <S>')).toBe('plain <S>');
 });

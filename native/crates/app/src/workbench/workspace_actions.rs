@@ -168,6 +168,12 @@ impl Workbench {
             Some(_) => workbench.relaunch(ShutdownReason::Load, None, Default::default(), window, cx),
             None => Outcome::done(),
         });
+        // For PiPilot's welcome page: the folders of Open Recent that are still there, the newest first.
+        self.commands.register("_pipilot.recentFolders", |workbench, _, _, _| {
+            let recent = recently_opened::load(&mut workbench.shared_storage.lock().unwrap());
+            let folders = recent.workspaces.iter().filter(|entry| recently_opened::kind(entry) == Some(RecentKind::Folder)).filter_map(recently_opened::path).filter(|path| path.is_dir()).take(12);
+            Outcome::Ready(Ok(folders.map(|path| Value::from(path.to_string_lossy())).collect()))
+        });
         self.commands.register("workbench.action.openRecent", |workbench, _, window, cx| {
             workbench.show_open_recent(window, cx);
             Outcome::done()

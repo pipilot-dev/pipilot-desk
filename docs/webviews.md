@@ -136,3 +136,12 @@ A panel outlives its webview. `WebviewPanel` holds the HTML, options and state; 
 - `port/tools/checks/cargo-test -p app webview_views` and `port/tools/checks/cargo-test -p app custom_documents`: the other panel kinds.
 - `port/tools/infra/studio --lane 'port/tools/extensions/webview-check'`: the fixture extension `port/fixtures/extensions/webview-tests` in the port and in the reference, one line per check. It covers messages with ArrayBuffers both ways and resource loads in a real view.
 - `cargo gc clippy --workspace --all-targets --locked -- -D warnings` after a change to `unsafe` code.
+
+## The Welcome tab and the person's own models
+
+- `extensions/builtin/pipilot/home.js` with `media/home.js` and `media/home.css` is one page with five views: the start page, the set-up, Models, the tour and what is new. `home.js` decides which opens: the set-up on the first start, the news once after an update (`media/news.json`, whose first entry is this version; a test compares it with `port/product.json`), and the start page in a window without a folder. The setting `pipilot.welcome` turns that off. Help > Welcome and the release notes command lead here.
+- A project from an idea: the page sends the words, `build` makes the folder, `_pipilot.trustNewFolder` trusts it only while it is empty, and the first message waits in `first-message.json` of the global storage until the window that opens there takes it, once, within an hour.
+- Without a folder no agent runs, so signing in there starts one in an empty folder of the global storage and ends it afterwards.
+- `models.js` keeps the providers, the models in the chat's menu and the chosen one. Keys are in `SecretStorage` only. The engine gets the chosen model with its key in the message `ownModel`, and `extensions/pipilot-engine/own-models.mjs` calls it. A call to such a server never falls over to PiPilot's, and no header of the account goes along.
+- With the free AI or an own model the agent works signed out: `signedOut` in `main.mjs` leaves out the tools of the account.
+

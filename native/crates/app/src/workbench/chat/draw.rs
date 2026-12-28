@@ -89,13 +89,23 @@ impl Chat {
                 .map(|id| {
                     let (label, hint, glyph) = tier(id);
                     let chosen = id.clone();
-                    row(glyph, label, hint, !self.free_ai && self.facts.tier == *id, act(move |chat, _, cx| {
+                    row(glyph, label, hint, !self.free_ai && self.facts.model.is_none() && self.facts.tier == *id, act(move |chat, _, cx| {
                         chat.free_ai = false;
+                        chat.facts.model = None;
                         chat.facts.tier = chosen.clone();
                         chat.post(json!({ "type": "tier", "value": chosen }), cx);
                     }))
                 })
                 .chain([free])
+                .chain(self.facts.models.iter().map(|(id, label, hint)| {
+                    let chosen = id.clone();
+                    row("spark", label.clone(), hint.clone(), !self.free_ai && self.facts.model.as_ref() == Some(id), act(move |chat, _, cx| {
+                        chat.free_ai = false;
+                        chat.facts.model = Some(chosen.clone());
+                        chat.post(json!({ "type": "model", "id": chosen }), cx);
+                    }))
+                }))
+                .chain([row("plus", "Add a model", "Free ones, your own key, Ollama", false, act(|chat, _, cx| chat.command("pipilot.models", cx)))])
                 .collect()
             }
             MenuKind::Auto => vec![
@@ -324,7 +334,12 @@ impl Chat {
         };
         let focused = self.message.focus.is_focused(window);
         let (soft, faint, ember) = (self.ink.soft, self.ink.faint, self.ink.ember);
-        let tier_name = if self.free_ai { "Free AI".into() } else { tier(&self.facts.tier).0 };
+        let own = self.facts.model.as_ref().and_then(|id| self.facts.models.iter().find(|model| model.0 == *id));
+        let tier_name = match own {
+            _ if self.free_ai => "Free AI".into(),
+            Some((_, label, _)) => label.clone().into(),
+            None => tier(&self.facts.tier).0,
+        };
         let free = self.facts.runs_freely;
         let menus = [MenuKind::Add, MenuKind::Mode, MenuKind::Tier, MenuKind::Auto].map(|kind| self.menu(&[kind], false, cx));
         let [add_menu, mode_menu, tier_menu, auto_menu] = menus;
@@ -920,6 +935,19 @@ impl Chat {
         } else {
             row = row.child(self.ink.primary("start", "Sign in").debug_selector(|| "sign-in".into()).px(px(22.)).py(px(10.)).rounded(px(12.)).child("Sign in").on_click(cx.listener(|chat, _, _, cx| chat.post(json!({ "type": "signIn" }), cx))));
         }
+        if self.facts.has_folder {
+            row = row.child(self.ink.quiet("use-free", "Use Free AI").debug_selector(|| "use-free".into()).px(px(20.)).py(px(10.)).rounded(px(12.)).child("Use Free AI").on_click(cx.listener(|chat, _, _, cx| {
+                chat.free_ai = true;
+                cx.notify();
+            })));
+            // Kilo answers without a key, so it is there from the start.
+            if let Some((id, ..)) = self.facts.models.iter().find(|model| model.0.starts_with("kilo|")).cloned() {
+                row = row.child(self.ink.quiet("use-kilo", "Use Kilo, free").px(px(20.)).py(px(10.)).rounded(px(12.)).child("Use Kilo, free").on_click(cx.listener(move |chat, _, _, cx| {
+                    chat.facts.model = Some(id.clone());
+                    chat.post(json!({ "type": "model", "id": id }), cx);
+                })));
+            }
+        }
         let failed = self.facts.sign_in_failed.clone().filter(|_| self.facts.sign_in_url.is_none());
         div().flex().flex_col().gap(px(14.)).mt(px(6.)).children(failed.map(|why| div().id("sign-in-failed").role(gpui::Role::Alert).max_w(px(460.)).text_color(self.ink.bad).child(why))).child(row)
     }
@@ -933,7 +961,8 @@ impl Chat {
         let command = |label: &'static str, name: &'static str| self.ink.primary("start", label).mt(px(6.)).px(px(22.)).py(px(10.)).rounded(px(12.)).child(label).on_click(cx.listener(move |chat, _, _, cx| chat.command(name, cx)));
         let mut page = div().w_full().flex().flex_col().gap(px(14.)).when(middle, |page| page.items_center().text_center()).when(!middle, |page| page.items_start()).child(logo(Logo::Large));
         if !self.facts.has_folder {
-            return page.child(title("Open a project to take off")).child(words("PiPilot builds in the folder you open. An empty one is fine.")).child(command("Open folder", "workbench.action.files.openFolder"));
+            let open = self.ink.quiet("open-folder", "Open folder").mt(px(6.)).px(px(20.)).py(px(10.)).rounded(px(12.)).child("Open folder").on_click(cx.listener(|chat, _, _, cx| chat.command("workbench.action.files.openFolder", cx)));
+            return page.child(title("Open a project to take off")).child(words("Describe something new and PiPilot starts it, or open a folder you have.")).child(div().flex().flex_wrap().gap(px(8.)).child(command("Start something new", "pipilot.home")).child(open));
         }
         if !self.facts.trusted {
             return page
@@ -941,13 +970,13 @@ impl Chat {
                 .child(words("PiPilot runs code from your project to build and preview it. Continue if you made it or know who did."))
                 .child(command("Choose trust", "workbench.trust.manage"));
         }
-        if self.facts.sign_in_url.is_some() {
+        if self.facts.sign_in_url.is_some() && !self.ready() {
             return page.child(title("Finish in your browser")).child(words("This page continues by itself once you have signed in.")).child(self.sign_in(cx));
         }
         match self.facts.signed_in {
             None => return page.child(div().text_color(self.ink.faint).child("Connecting")),
-            Some(false) => return page.child(title("Welcome aboard")).child(words("Sign in with your PiPilot account. Your plan and projects come with it, and new accounts are free.")).child(self.sign_in(cx)),
-            Some(true) => {}
+            Some(false) if !self.ready() => return page.child(title("Welcome aboard")).child(words("Sign in with your PiPilot account. Your plan and projects come with it, and new accounts are free.")).child(self.sign_in(cx)),
+            Some(_) => {}
         }
         let starters = [("phone", "Open the preview and test it", TRY, Mode::Agent), ("search", "Explain this project", EXPLAIN, Mode::Agent), ("map", "Plan a feature", "", Mode::Plan)];
         let (ember, raise, text) = (self.ink.ember, self.ink.raise, self.ink.text);

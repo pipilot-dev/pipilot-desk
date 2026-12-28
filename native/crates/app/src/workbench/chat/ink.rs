@@ -1,5 +1,5 @@
 //! How the chat looks: a warm night with one ember. Its colours come from the theme it is drawn in, its text is Hanken
-//! Grotesk with Bricolage Grotesque for headings (OFL, `fonts/`, under names of their own as they are cut to one weight).
+//! Grotesk with Bricolage Grotesque for headings (OFL, `extensions/builtin/pipilot/media/fonts`, under names of their own as they are cut to one weight).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -169,7 +169,7 @@ impl Render for Tip {
 pub fn load_fonts(cx: &App) {
     static LOADED: Once = Once::new();
     LOADED.call_once(|| {
-        let fonts: [&'static [u8]; 3] = [include_bytes!("fonts/sans-400.ttf"), include_bytes!("fonts/sans-600.ttf"), include_bytes!("fonts/display-700.ttf")];
+        let fonts: [&'static [u8]; 3] = [include_bytes!("../../../../../../extensions/builtin/pipilot/media/fonts/sans-400.ttf"), include_bytes!("../../../../../../extensions/builtin/pipilot/media/fonts/sans-600.ttf"), include_bytes!("../../../../../../extensions/builtin/pipilot/media/fonts/display-700.ttf")];
         if let Err(error) = cx.text_system().add_fonts(fonts.into_iter().map(Cow::Borrowed).collect()) {
             eprintln!("[chat] fonts: {error:#}");
         }

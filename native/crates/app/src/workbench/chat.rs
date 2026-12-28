@@ -122,6 +122,9 @@ struct Facts {
     /// Why the last sign-in did not work.
     sign_in_failed: Option<String>,
     tiers: Vec<String>,
+    /// The person's own models as id, name and provider, and the one that answers in place of PiPilot's.
+    models: Vec<(String, String, String)>,
+    model: Option<String>,
     tier: String,
     runs_freely: bool,
     computer: bool,
@@ -248,9 +251,9 @@ impl Chat {
         self.post(json!({ "type": "command", "command": command }), cx);
     }
 
-    /// Whether PiPilot can be asked something: a trusted folder and an account.
+    /// Whether PiPilot can be asked something: a trusted folder, and an account or a model that needs none.
     fn ready(&self) -> bool {
-        self.facts.has_folder && self.facts.trusted && self.facts.signed_in == Some(true)
+        self.facts.has_folder && self.facts.trusted && (self.facts.signed_in == Some(true) || self.facts.signed_in == Some(false) && (self.free_ai || self.facts.model.is_some()))
     }
 
     pub(super) fn set_ink(&mut self, ink: Ink, cx: &mut Context<Self>) {
@@ -296,6 +299,11 @@ impl Chat {
                 self.facts.sign_in_failed = message["error"].as_str().map(str::to_owned);
             }
             "trusted" => self.facts.trusted = true,
+            "models" => {
+                self.facts.models = list_of(&message["models"]).map(|model| (text(&model["id"]), text(&model["label"]), text(&model["hint"]))).collect();
+                self.facts.model = message["chosen"].as_str().map(str::to_owned);
+            }
+            "free" => self.free_ai = message["value"] == true,
             "signInUrl" => self.facts.sign_in_url = message["url"].as_str().map(str::to_owned),
             "usage" => self.facts.usage = message["usage"].clone(),
             "skills" => self.facts.skills = list_of(&message["skills"]).map(|skill| (text(&skill["name"]), text(&skill["description"]))).collect(),

@@ -1,0 +1,22 @@
+[
+	{
+		"id": "1.151.0.1",
+		"title": "PiPilot Desktop is here",
+		"intro": "The PiPilot agent, a real browser and phone previews in one light, fast editor.",
+		"items": [
+			{ "icon": "spark", "title": "Start from an idea", "text": "Describe an app on the Welcome page, choose where it goes, and PiPilot starts building in a new project.", "command": "pipilot.home", "action": "Start something new" },
+			{ "icon": "globe", "title": "A browser inside the editor", "text": "Open any site in a tab. PiPilot can read it, press and type, and check your app like a person would.", "command": "pipilot.browser", "action": "Open the browser" },
+			{ "icon": "phone", "title": "Phone, desktop and web previews", "text": "See your app run beside your code, and have PiPilot test it there.", "command": "pipilot.phone", "action": "Open a phone", "project": true },
+			{"icon": "plus", "title": "Your choice of model", "text": "Free models through Kilo without a key, your own API keys, Ollama on your computer, or any OpenAI or Anthropic compatible server.", "command": "pipilot.models", "action": "Choose models"},
+			{ "icon": "bolt", "title": "Free AI", "text": "Work with Duck.ai through PiPilot when your prompts run out. It can read and change your project.", "command": "pipilot.freeAi", "action": "Open Free AI" },
+			{ "icon": "cloud", "title": "Cloud agents", "text": "Send a chat to the cloud, close your computer, and bring the changes back when you return.", "command": "pipilot.cloudRuns.focus", "action": "See cloud agents" },
+			{ "icon": "clip", "title": "Drop anything on the chat", "text": "Pictures, PDFs, documents, files and folders go along with your message. You can also speak it." },
+			{ "icon": "clock", "title": "Your chats, in order", "text": "Rename and delete earlier chats, and find them by day or by name.", "command": "pipilot.history", "action": "Open chat history" }
+		],
+		"fixes": [
+			"You stay signed in instead of being signed out after an hour.",
+			"PiPilot's website signs you in when you open it in the IDE's browser.",
+			"On Windows, commands with quotes and several lines run as written, and PowerShell takes over when cmd.exe does not work."
+		]
+	}
+]

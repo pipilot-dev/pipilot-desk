@@ -11,6 +11,8 @@ const ChatHost = require('./chat-host.js');
 const ide = require('./ide.js');
 const documents = require('./documents.js');
 const { fenced } = require('./free-ai.js');
+const { createHome } = require('./home.js');
+const { Models } = require('./models.js');
 const { pdf } = require('./pdf.js');
 const preview = require('./preview.js');
 const Computer = require('./computer.js');
@@ -27,11 +29,18 @@ exports.activate = context => {
 	// Not for a home or root folder: recording those would read the whole disk.
 	const changes = root && root !== os.homedir() && path.dirname(root) !== root ? new Changes(root, context.globalStorageUri.fsPath) : undefined;
 	const computer = new Computer(output);
+	const models = new Models(context, async () => { post(models.menu()); home.show(); if (engine) send(await models.forAgent()); });
+	const home = createHome(context, {
+		root, output, models, send: message => send(message), account: () => chat.state.account && { signedIn: chat.state.account.signedIn, error: chat.state.account.error },
+		begin: async ({ text, images = [], free }) => { await showChat(); const message = { text, images, mode: 'agent' }; if (free) await askFree(message); else { written.set(text, message); await prompt(message); } },
+	});
 	const inlineEdits = new Map();
 	const siteCodes = new Map();
 	let editId = 0;
 	let busy = false;
 	let engine;
+	/** Messages for an agent that does not know its model yet. */
+	let held;
 	let tab;
 	const chat = new ChatHost((message, view) => fromChat(message, view).catch(error => {
 		output.appendLine(`${message.type}: ${error.stack}`);
@@ -78,7 +87,11 @@ exports.activate = context => {
 			child.on('exit', code => ended(`exit ${code}`));
 			send({ type: 'autoApprove', value: autoApprove() });
 			send({ type: 'computerUse', value: computer.on });
+			held = [];
+			models.forAgent().catch(error => { output.appendLine(`Models: ${error.message}`); }).then(chosen => { if (engine !== child) return; const waited = held ?? []; held = undefined; for (const next of chosen ? [chosen, ...waited] : waited) send(next); });
 		}
+		// The chosen model's key comes from the keychain, which takes a moment: a message must not go to another one.
+		if (held) { held.push(message); return; }
 		engine.stdin.write(`${JSON.stringify(message)}\n`);
 	}
 
@@ -171,6 +184,7 @@ exports.activate = context => {
 		if (message.type === 'browser') { send({ type: 'answer', id: message.id, value: await browser.use(root, message.request) }); return; }
 		if (message.type === 'computer') { send({ type: 'answer', id: message.id, value: await computer.act(message.request) }); return; }
 		if (message.type === 'ide') { send({ type: 'answer', id: message.id, value: await ide(context, root, message.kind, message.input) }); return; }
+		home.heard(message);
 		if (message.type === 'siteCode') { siteCodes.get(message.id)?.(message.code); siteCodes.delete(message.id); return; }
 		if (message.type === 'inlineEdit') { inlineEdits.get(message.id)?.(message); inlineEdits.delete(message.id); return; }
 		if (message.type === 'busy') {
@@ -274,6 +288,8 @@ exports.activate = context => {
 		// The agent reads files from disk: unsaved edits would be lost or overwritten.
 		await vscode.workspace.saveAll(false);
 		if (!busy) await changes?.begin().catch(error => output.appendLine(`Changes: ${error.message}`));
+		// The message box keeps to what answers now, also when the Welcome tab asked.
+		post({ type: 'free', value: !!message.free });
 		send({ type: 'prompt', ...message });
 	}
 
@@ -307,6 +323,7 @@ exports.activate = context => {
 				chat.open(view, { hasFolder: !!root, trusted: vscode.workspace.isTrusted, folder: root && path.basename(root) });
 				post({ type: 'autoApprove', value: autoApprove() });
 				showComputer();
+				post(models.menu());
 				if (!chat.state.account) send({ type: 'account' });
 				break;
 			case 'draft': chat.draft = { text: String(message.text), mode: message.mode }; break;
@@ -325,7 +342,7 @@ exports.activate = context => {
 				else vscode.window.showInformationMessage('Select some code in the editor first.');
 				break;
 			}
-			case 'command': if (['pipilot.newChat', 'pipilot.preview', 'pipilot.freeAi', 'pipilot.openInTab', 'pipilot.openInSide', 'pipilot.signOut', 'workbench.action.files.openFolder', 'workbench.trust.manage'].includes(message.command)) vscode.commands.executeCommand(message.command); break;
+			case 'command': if (['pipilot.newChat', 'pipilot.preview', 'pipilot.freeAi', 'pipilot.home', 'pipilot.models', 'pipilot.openInTab', 'pipilot.openInSide', 'pipilot.signOut', 'workbench.action.files.openFolder', 'workbench.trust.manage'].includes(message.command)) vscode.commands.executeCommand(message.command); break;
 			case 'openExternal': if (/^https:\/\//.test(message.url)) vscode.env.openExternal(vscode.Uri.parse(message.url)); break;
 			case 'copy': vscode.env.clipboard.writeText(String(message.text)); break;
 			case 'insert': await insertCode(String(message.text)); break;
@@ -353,7 +370,9 @@ exports.activate = context => {
 			case 'cloudBack': await cloud.bringBack(); break;
 			case 'cloudOpen': if (cloud.run) await cloud.open(cloud.run); break;
 			case 'cloudDelete': await cloud.remove(); break;
-			case 'account': case 'stop': case 'unqueue': case 'tier': case 'sessions': case 'open': case 'deleteChat': case 'renameChat': case 'signIn': send(message); break;
+			case 'model': await models.choose(message.id); break;
+			case 'tier': if (models.chosen) await models.choose(); send(message); break;
+			case 'account': case 'stop': case 'unqueue': case 'sessions': case 'open': case 'deleteChat': case 'renameChat': case 'signIn': send(message); break;
 		}
 	}
 
@@ -419,7 +438,8 @@ const { selection: range, document } = editor;
 		{ dispose: () => { preview.stopAll(); computer.end(); const child = engine; engine = undefined; child?.kill(); } },
 	);
 	// A project opens with the chat beside the code the first time; after that the layout is the person's.
-	if (!context.workspaceState.get('introduced')) {
+	home.start().catch(error => output.appendLine(`Welcome: ${error.stack}`));
+	if (root && !context.workspaceState.get('introduced')) {
 		context.workspaceState.update('introduced', true);
 		vscode.commands.executeCommand('pipilot.chat.focus');
 	}

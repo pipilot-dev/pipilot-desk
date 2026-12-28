@@ -19,6 +19,7 @@ import { LOCKED_SETTING, ideTools } from './ide-tool.mjs';
 import { previewServer } from './preview-tool.mjs';
 import { computerTool } from './computer-tool.mjs';
 import { FreeModel } from './free-model.mjs';
+import { OwnModel } from './own-models.mjs';
 import { windowsShell } from './shell.mjs';
 import { ADDENDUM as CLOUD_ADDENDUM, carryOn, saved, savedLength, useRunToken } from './cloud-run.mjs';
 
@@ -43,7 +44,8 @@ console.log = console.info = (...parts) => {
 const SPARE_LLM = `${API_ROOT}/api/llm/v1/chat/completions`;
 let spareUntil = 0;
 globalThis.pipilotModelFetch = async (url, init) => {
-	if (cloud) return fetch(url, init);
+	// A server the person chose has no second address: their key and their code go there only.
+	if (cloud || !url.startsWith(LLM_BASE)) return fetch(url, init);
 	// Only the chat's own calls: an edit of selected code beside it stays PiPilot's.
 	if (onFree && init.headers?.['x-pp-turn'] === turnId) return free.answer(JSON.parse(init.body));
 	if (Date.now() > spareUntil) {
@@ -71,6 +73,8 @@ const EMPTY = 'PiPilot sent an empty answer. Send your message again, or choose 
 /** Why a prompt failed, for the person. The server's own words go to the log. */
 function why(error) {
 	const text = String(error?.message ?? error);
+	// Already in plain words, by own-models.mjs.
+	if (error?.own || answering && text.startsWith(answering.name)) return text;
 	if (error instanceof NotSignedIn) return 'Your sign-in has ended. Sign in again, then send your message once more.';
 	process.stderr.write(`The prompt failed: ${text.slice(0, 1000)}\n`);
 	if (/model.*(chain|failed)|providers? failed|overloaded|\b50\d\b/i.test(text)) return "PiPilot's models are not answering right now. Your project and your sign-in are fine. Try again in a moment, or choose another model.";
@@ -158,6 +162,8 @@ let computerUse = false;
 const allowedApps = new Set();
 const allowed = new Set();
 let token = '';
+/** The free AI works without an account; the tools of the account do not. */
+let signedOut = false;
 // One id per message the person sends. The server charges a prompt once per id, however many model calls the agent
 // makes, exactly as for the web builder. Without it each call would arrive with nothing tying it to the prompt.
 let turnId = '';
@@ -165,10 +171,13 @@ let turnSent = true;
 /** The conversation with the free AI in the browser, and whether it answers now in place of PiPilot's models. */
 let free;
 let onFree = false;
+/** The model the person chose in place of PiPilot's, for the next step. `answering`: the one of the prompt under way. */
+let own;
+let answering;
 const modelHeaders = { 'x-pp-sdk': '1', get 'x-pp-turn'() { turnSent = true; return turnId; } };
 let plan = null;
 let chargedSincePlan = 0;
-function newTurn(id = crypto.randomUUID()) { turnId = id; turnSent = false; if (!onFree) chargedSincePlan++; keep(); }
+function newTurn(id = crypto.randomUUID()) { turnId = id; turnSent = false; if (!onFree && !own) chargedSincePlan++; keep(); }
 /** In the cloud, what a restart needs. */
 const taken = new Set();
 let current;
@@ -197,7 +206,7 @@ class PromptQueue extends MessageQueue {
 	}
 }
 let queue = new PromptQueue();
-const promptsLeft = () => onFree || !plan || plan.premiumLimit === undefined || plan.premiumLimit < 0 || plan.standardLimit < 0 ? Infinity
+const promptsLeft = () => onFree || own || !plan || plan.premiumLimit === undefined || plan.premiumLimit < 0 || plan.standardLimit < 0 ? Infinity
 	: Math.max(0, plan.premiumLimit - plan.premiumUsed) + Math.max(0, plan.standardLimit - plan.standardUsed) - chargedSincePlan;
 async function showUsage() {
 	// The run's token reaches the model and nothing else.
@@ -218,6 +227,9 @@ let running = false;
 function createAgent(resume) {
 	sessionId ??= newSessionId();
 	agent = new PiPilotAgent({
+		withoutAccount: signedOut,
+		contextLimit: own?.context,
+		ownModel: (messages, options) => { if (onFree || !own) return undefined; answering = own; return own.streamChat(messages, options); },
 		cwd, tier, yolo: false, sessionId, resume,
 		addendum: cloud ? CLOUD_ADDENDUM(leftOut) : ADDENDUM + (computerUse ? COMPUTER_ON : COMPUTER_OFF),
 		headers: modelHeaders,
@@ -226,7 +238,7 @@ function createAgent(resume) {
 		messageQueue: queue,
 		// The IDE's tools need the person's computer. The account's own need their sign-in, and one of them publishes to
 		// the web, where nobody is there to approve it.
-		accountTools: !cloud,
+		accountTools: !cloud && !signedOut,
 		mcpServers: cloud ? {} : { ide: previewServer(cwd, {
 			openPreview: target => ask({ type: 'openPreview', target }),
 			useBrowser: request => ask({ type: 'browser', request }),
@@ -237,7 +249,7 @@ function createAgent(resume) {
 			// Asked also when the agent runs freely: this reaches beyond the project.
 			mayUse: async input => await ask({ type: 'permission', tool: 'mcp__ide__computer', input, once: true }) === 'allow',
 			allowed: allowedApps,
-		})] : []]), pipilot_account: accountServer },
+		})] : []]), ...signedOut ? {} : { pipilot_account: accountServer } },
 		onNotice: text => send({ type: 'notice', text }),
 	});
 	agent.setPermissionHandler(async ({ tool, input }) => {
@@ -288,6 +300,7 @@ async function askedAgain({ text, replaces = text }) {
 	createAgent(transcript.length > 1);
 }
 
+const warned = new Set();
 /** `turn`: the id the prompt is already charged under, when this carries on with one. */
 async function run(prompt, turn) {
 	refreshTools();
@@ -301,7 +314,8 @@ async function run(prompt, turn) {
 	if (prompt.id !== undefined) send({ type: 'delivered', id: prompt.id });
 	if (!prompt.hidden && !prompt.again) send(shown(prompt));
 	try {
-		token = (await currentSession()).access_token;
+		token = await currentSession().then(session => session.access_token, error => { if (onFree || own) return ''; throw error; });
+		if (signedOut !== !token) { signedOut = !token; if (agent) createAgent(true); }
 		if (onFree) await askedAgain(prompt);
 		if (!agent) createAgent(false);
 		if (prompt.free) {
@@ -311,6 +325,7 @@ async function run(prompt, turn) {
 		}
 		const current = agent;
 		let said = false;
+		answering = undefined;
 		for await (const event of current.run(contentOf(prompt))) {
 			if (current !== agent) break;
 			if (event.type === 'done' && !said) send({ type: 'error', text: EMPTY });
@@ -326,6 +341,7 @@ async function run(prompt, turn) {
 		if (error instanceof NotSignedIn) await account();
 	} finally {
 		running = false;
+		void answering?.tooSmall().then(text => { if (text && !warned.has(text)) { warned.add(text); send({ type: 'notice', text }); } });
 		// Sent in the instant the agent finished: it becomes the next prompt.
 		const [next] = queue.list();
 		if (next) {
@@ -346,10 +362,11 @@ async function inlineEdit({ id, instruction, path, language, before, selection, 
 	const abort = new AbortController();
 	inlineEdits.set(id, abort);
 	try {
-		const session = await currentSession();
+		const mine = own;
+		const session = mine ? undefined : await currentSession();
 		const turn = crypto.randomUUID();
-		chargedSincePlan++;
-		const client = createOpenAIClient({ baseUrl: LLM_BASE, apiKey: session.access_token, model: tier, headers: { 'x-pp-sdk': '1', 'x-pp-turn': turn }, retry: { maxAttempts: 3 } });
+		if (!mine) chargedSincePlan++;
+		const client = mine ?? createOpenAIClient({ baseUrl: LLM_BASE, apiKey: session.access_token, model: tier, headers: { 'x-pp-sdk': '1', 'x-pp-turn': turn }, retry: { maxAttempts: 3 } });
 		const { text } = await client.streamChat([
 			{ role: 'system', content: 'You edit code inside an editor. Reply with ONLY the code that replaces the text between <selection> tags: no explanation, no Markdown fence, no tags. Keep its indentation and style, and keep everything the instruction does not ask to change. The surrounding code is context, never repeat it.' },
 			{ role: 'user', content: `File: ${path} (${language})\n<before>${before}</before>\n<selection>${selection}</selection>\n<after>${after}</after>\n\nInstruction: ${instruction}` },
@@ -458,6 +475,12 @@ const handlers = {
 		if (sessionId) createAgent(true);
 	},
 	tier: ({ value }) => { if (TIERS.includes(value)) { tier = value; agent?.setTier(value); } },
+	ownModel: ({ model }) => {
+		own = model ? new OwnModel(model) : undefined;
+		// Its room for a conversation differs: the agent is made again on the same one.
+		toolsChanged = true;
+		if (!running) refreshTools();
+	},
 	autoApprove: ({ value }) => { autoApprove = value === true; },
 	computerUse: ({ value }) => {
 		if (computerUse === (value === true)) return;

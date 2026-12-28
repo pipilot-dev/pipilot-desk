@@ -28,6 +28,10 @@ const SANITIZER: Sanitizer = Sanitizer { link_protocols: Some(&["http", "https",
 impl Workbench {
     pub(super) fn register_release_notes_commands(&mut self) {
         self.commands.register("update.showCurrentReleaseNotes", |workbench, args, window, cx| {
+            // This version's own notes ship with it.
+            if args.is_empty() && workbench.has_pipilot() {
+                return workbench.execute_command("pipilot.whatsNew", Vec::new(), window, cx);
+            }
             let product_version = crate::product::display_version();
             let version = args.first().and_then(Value::as_str).map_or(product_version, str::to_owned);
             let shown = workbench.show_release_notes(release_notes_url(), version, window, cx);

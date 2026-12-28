@@ -10,7 +10,7 @@
 	"categories": ["Other"],
 	"main": "./extension.js",
 	"enabledApiProposals": ["contribTitleBar"],
-	"activationEvents": ["onStartupFinished", "onWebviewPanel:pipilot.chatTab"],
+	"activationEvents": ["onStartupFinished", "onWebviewPanel:pipilot.chatTab", "onWebviewPanel:pipilot.home"],
 	"capabilities": { "untrustedWorkspaces": { "supported": "limited", "description": "The agent and previews run code from the folder, so they start once you trust it." } },
 	"contributes": {
 		"viewsContainers": { "activitybar": [{ "id": "pipilot-cloud", "title": "Cloud Agents", "icon": "media/cloud.svg" }], "secondarySidebar": [{ "id": "pipilot", "title": "PiPilot", "icon": "media/mark.svg" }] },
@@ -28,6 +28,11 @@
 			{ "command": "pipilot.cloud.open", "title": "Open Cloud Chat", "category": "PiPilot", "icon": "$(comment-discussion)" },
 			{ "command": "pipilot.cloud.bringBack", "title": "Bring Changes Back", "category": "PiPilot", "icon": "$(cloud-download)" },
 			{ "command": "pipilot.cloud.delete", "title": "Delete from the Cloud", "category": "PiPilot", "icon": "$(trash)" },
+			{ "command": "pipilot.home", "title": "Welcome", "category": "PiPilot", "icon": "$(home)" },
+			{ "command": "pipilot.tour", "title": "Take the Tour", "category": "PiPilot" },
+			{ "command": "pipilot.whatsNew", "title": "What's New", "category": "PiPilot" },
+			{ "command": "pipilot.models", "title": "Models and API Keys", "category": "PiPilot" },
+			{ "command": "pipilot.setUp", "title": "Set Up PiPilot", "category": "PiPilot" },
 			{ "command": "pipilot.newChat", "title": "New Chat", "category": "PiPilot", "icon": "$(add)" },
 			{ "command": "pipilot.history", "title": "Chat History", "category": "PiPilot", "icon": "$(history)" },
 			{ "command": "pipilot.openInTab", "title": "Open Chat as Editor Tab", "category": "PiPilot", "icon": "$(link-external)" },
@@ -107,6 +112,7 @@
 			"title": "PiPilot",
 			"properties": {
 				"pipilot.autoApprove": { "type": "boolean", "default": false, "scope": "application", "description": "Let the agent edit files and run commands without asking first." },
+				"pipilot.welcome": { "type": "boolean", "default": true, "scope": "application", "description": "Open the Welcome page in a window without a folder." },
 				"pipilot.freeAi.compactAt": { "type": "number", "default": 50000, "minimum": 8000, "scope": "application", "description": "How long a conversation with the free AI may get, in tokens, before the next message starts a new one with a summary of the work so far." },
 				"pipilot.computerUse": { "type": "boolean", "default": false, "scope": "application", "description": "Let PiPilot see your screen and use the mouse and keyboard in other apps. It asks before it uses each app, and a Stop button stays on the screen while it works." }
 			}

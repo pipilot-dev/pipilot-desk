@@ -80,6 +80,10 @@ struct MediaWebview {
 impl Workbench {
     pub(super) fn register_welcome_page_commands(&mut self) {
         self.commands.register("workbench.action.openWalkthrough", |workbench, args, window, cx| {
+            // Help > Welcome is PiPilot's own page; a walkthrough of an extension still opens here.
+            if args.is_empty() && workbench.has_pipilot() {
+                return workbench.execute_command("pipilot.home", Vec::new(), window, cx);
+            }
             workbench.open_walkthrough(args.first(), window, cx);
             Outcome::done()
         });
@@ -132,6 +136,10 @@ impl Workbench {
             cx.notify();
             Outcome::done()
         });
+    }
+
+    pub(super) fn has_pipilot(&self) -> bool {
+        self.extensions.iter().any(|extension| extension.id.eq_ignore_ascii_case("pipilot.pipilot"))
     }
 
     /// startupPage.ts `StartupPageRunnerContribution.run`, once the startup editors are open.

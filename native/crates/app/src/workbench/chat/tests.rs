@@ -402,6 +402,23 @@ fn offers_sign_in_again(cx: &mut TestAppContext) {
     }
 }
 
+/// The free AI needs no account: the message box is there for it, and what is written goes to it.
+#[gpui::test]
+fn asks_the_free_ai_signed_out(cx: &mut TestAppContext) {
+    let (_, chat, sent, cx) = open(cx);
+    tell(&chat, &[json!({ "type": "account", "signedIn": false, "tiers": [], "tier": "nitro" })], cx);
+    assert!(chat.read_with(cx, |chat, _| !chat.ready()));
+    let place = cx.debug_bounds("use-free").expect("the button is in view").center();
+    cx.simulate_click(place, Modifiers::default());
+    assert!(chat.read_with(cx, |chat, _| chat.ready()));
+    cx.update(|window, cx| focus_chat(&chat, window, cx));
+    cx.simulate_input("Hello");
+    cx.simulate_keystrokes("enter");
+    assert!(sent.borrow().iter().any(|message| message["type"] == "freeAi" && message["text"] == "Hello"));
+    tell(&chat, &[json!({ "type": "free", "value": false })], cx);
+    assert!(chat.read_with(cx, |chat, _| !chat.ready()));
+}
+
 /// An input method's keys are its own until it commits, and only then does Enter send.
 #[gpui::test]
 fn composes_with_an_input_method(cx: &mut TestAppContext) {

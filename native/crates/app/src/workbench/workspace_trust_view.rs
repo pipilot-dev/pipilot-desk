@@ -34,6 +34,16 @@ impl Workbench {
         self.commands.register(CONFIGURE_TRUST_COMMAND_ID, |workbench, _, window, cx| {
             workbench.execute_command("workbench.action.openSettings", vec![json!({ "query": "@tag:workspaceTrust" })], window, cx)
         });
+        // PiPilot's welcome page made this folder for a new project. There is nothing in it to distrust, so opening it
+        // asks nothing; a folder with anything in it is still asked about.
+        self.commands.register("_pipilot.trustNewFolder", |workbench, args, window, cx| {
+            let Some(path) = args.first().and_then(serde_json::Value::as_str).map(PathBuf::from) else { return Outcome::error("No folder given") };
+            if !path.is_absolute() || !std::fs::read_dir(&path).is_ok_and(|mut entries| entries.next().is_none()) {
+                return Outcome::error("Only an empty folder is trusted without a question");
+            }
+            workbench.set_trusted_folders(&[path], true, window, cx);
+            Outcome::done()
+        });
     }
 
     /// `showModalOnStart`: the startup prompt of an untrusted folder or workspace, per
