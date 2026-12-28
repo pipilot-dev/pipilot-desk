@@ -1,6 +1,7 @@
 // A request to a model, with what comes of it told while it runs: a server that thinks long, writes a large file or went
 // silent all look the same otherwise.
 import path from 'node:path';
+import { MOST, fitted } from './fit.mjs';
 
 // Some servers send a large file in one piece, after minutes without a word. A computer's own model also has to load.
 const SILENT_FOR = 300_000, SILENT_FOR_LOCAL = 900_000, SAY_WAITING_AFTER = 10_000;
@@ -26,7 +27,7 @@ export function watchedFetch({ name, local = false, doing = () => {}, silentFor 
 			const silent = Date.now() - heard;
 			if (silent >= silentFor) stop.abort(Object.assign(new Error('silent'), { silentFor: Math.round(silentFor / 60_000) }));
 			else if (silent >= waitingAfter) say(`Waiting for ${name}`);
-		}, Math.min(1000, waitingAfter));
+		}, Math.min(1000, waitingAfter / 4));
 		const over = () => clearInterval(timer);
 		const read = text => {
 			const lines = (rest + text).split('\n');
@@ -46,7 +47,10 @@ export function watchedFetch({ name, local = false, doing = () => {}, silentFor 
 			}
 		};
 		try {
-			const response = await fetch(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal });
+			const signal = init.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal;
+			let response = await fetch(url, { ...init, signal });
+			// How much a server takes is for it to say.
+			for (let most = Math.min(MOST, Buffer.byteLength(init.body) / 2); response.status === 413 && most > 100_000; most /= 2) response = await fetch(url, { ...init, body: fitted(init.body, most), signal });
 			if (!response.ok || !response.body) { over(); return response; }
 			heard = Date.now();
 			const reader = response.body.getReader(), decoder = new TextDecoder();

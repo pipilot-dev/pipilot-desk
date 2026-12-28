@@ -20,6 +20,7 @@ import { previewServer } from './preview-tool.mjs';
 import { computerTool } from './computer-tool.mjs';
 import { FreeModel } from './free-model.mjs';
 import { OwnModel } from './own-models.mjs';
+import { fitted } from './fit.mjs';
 import { windowsShell } from './shell.mjs';
 import { ADDENDUM as CLOUD_ADDENDUM, carryOn, saved, savedLength, useRunToken } from './cloud-run.mjs';
 
@@ -44,6 +45,7 @@ console.log = console.info = (...parts) => {
 const SPARE_LLM = `${API_ROOT}/api/llm/v1/chat/completions`;
 let spareUntil = 0;
 globalThis.pipilotModelFetch = async (url, init) => {
+	init = { ...init, body: fitted(init.body) };
 	// A server the person chose has no second address: their key and their code go there only.
 	if (cloud || !url.startsWith(LLM_BASE)) return fetch(url, init);
 	// Only the chat's own calls: an edit of selected code beside it stays PiPilot's.
@@ -79,6 +81,7 @@ function why(error) {
 	process.stderr.write(`The prompt failed: ${text.slice(0, 1000)}\n`);
 	if (/model.*(chain|failed)|providers? failed|overloaded|\b50\d\b/i.test(text)) return "PiPilot's models are not answering right now. Your project and your sign-in are fine. Try again in a moment, or choose another model.";
 	if (/\b(402|429)\b|rate.?limit/i.test(text)) return 'You have reached the limit of your plan for today. It starts again at midnight UTC. Until then you can ask Free AI, and bring its answer back here.';
+	if (/\b413\b|too.?large/i.test(text)) return 'This chat has become too large to send. Start a new chat, or attach fewer or smaller files.';
 	if (/\b401\b|unauthor/i.test(text)) return 'PiPilot did not accept your sign-in. Choose "Sign Out" from Show All Commands, then sign in again.';
 	if (/\b403\b/.test(text)) return 'Your plan does not include this.';
 	if (/fetch failed|network|socket|ECONN|ENOTFOUND|unable to connect/i.test(text)) return 'PiPilot could not be reached. Check your internet connection and try again.';

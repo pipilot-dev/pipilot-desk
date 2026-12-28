@@ -392,12 +392,13 @@ fn picture(desktop: &mut dyn Desktop, session: &mut Session, done: String) -> Re
     let (width, height) = fit(full.width(), full.height());
     let image = if (width, height) == full.dimensions() { full } else { image::imageops::resize(&full, width, height, image::imageops::FilterType::Triangle) };
     session.view = Some(View { area, width: f64::from(width), height: f64::from(height) });
-    let mut png = std::io::Cursor::new(Vec::new());
-    image::DynamicImage::from(image).to_rgb8().write_to(&mut png, image::ImageFormat::Png).map_err(|error| error.to_string())?;
+    // A JPEG: every picture goes to the model again with each step, and as a PNG a few of them are more than it takes.
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82).encode_image(&image::DynamicImage::from(image).to_rgb8()).map_err(|error| error.to_string())?;
     let front = desktop.focused_app().map(|app| if app.own { " PiPilot itself is in front.".into() } else { format!(" {} is in front.", app.name) }).unwrap_or_default();
     let screen = if screens.len() > 1 { format!(" This is screen {} of {}.", session.screen + 1, screens.len()) } else { String::new() };
     let text = format!("{done} The picture is {width} by {height}.{front}{screen}");
-    Ok(json!({ "text": text.trim_start(), "picture": base64::engine::general_purpose::STANDARD.encode(png.into_inner()) }))
+    Ok(json!({ "text": text.trim_start(), "picture": base64::engine::general_purpose::STANDARD.encode(jpeg) }))
 }
 
 /// The size of a picture that the model sees unchanged.

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createSdkMcpServer, tool } from 'anyclaude-sdk';
+import { typeOf } from './fit.mjs';
 
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: value }], isError });
 export const TARGETS = ['ios', 'android', 'windows', 'mac', 'linux', 'web'];
@@ -39,7 +40,7 @@ export function previewServer(cwd, { openPreview, useBrowser, mayUse }, tools = 
 			reply = await useBrowser({ ...request, action: reply.then ?? request.action, allow: site });
 		}
 		if (reply.needs) return text('The page keeps moving to other sites.', true);
-		if (reply.picture) return { content: [{ type: 'text', text: `A picture of ${reply.url}` }, { type: 'image', data: reply.picture, mimeType: 'image/png' }] };
+		if (reply.picture) return { content: [{ type: 'text', text: `A picture of ${reply.url}` }, { type: 'image', data: reply.picture, mimeType: typeOf(reply.picture) }] };
 		if (reply.error) return text(reply.error, true);
 		return text(reply.foreign ? `${FROM_SITE}\n\n${reply.text}` : reply.text);
 	}

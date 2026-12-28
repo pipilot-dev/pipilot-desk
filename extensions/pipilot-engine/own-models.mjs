@@ -47,6 +47,7 @@ export class OwnModel {
 		if (status === 429) return this.key ? `${this.name} says you reached a limit. Try again later, or choose another model.` : `You reached what ${this.name} gives without a key. Wait a little, choose another model, or add your own key under Models.`;
 		if (status === 401 || status === 403) return this.key ? `${this.name} did not accept your key. Check it under Models.` : `${this.name} asks for a key. Add yours under Models.`;
 		if (status === 402) return `${this.name} says there is no credit left for this model.`;
+		if (status === 413) return `This chat has become too large for ${this.name}. Start a new chat, or attach fewer or smaller files.`;
 		if (status === 404) return `${this.name} does not have the model ${this.model}. Choose another one under Models.`;
 		if (!status && /fetch failed|network|socket|ECONN|ENOTFOUND|unable to connect|refused/i.test(text)) return LOCAL.test(this.baseUrl) ? `${this.name} does not answer on this computer. Start it, then send your message again.` : `${this.name} could not be reached. Check your internet connection and try again.`;
 		return `${this.name} did not answer${status ? ` (${status})` : ''}. ${said ?? text.slice(0, 300)}`;

@@ -315,6 +315,21 @@
 	function unpick() { picking = false; inPage({ action: 'unpick' }); }
 
 	// --- PiPilot's own use of the page ---
+	/** A picture of the page for the agent: a JPEG no larger than a model looks at, as it goes along with every later step. */
+	const small = data => new Promise(resolve => {
+		const picture = new Image();
+		picture.onerror = () => resolve(data);
+		picture.onload = () => {
+			const scale = Math.min(1, 1400 / Math.max(picture.width, picture.height));
+			const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(picture.width * scale), height: Math.round(picture.height * scale) });
+			const context = canvas.getContext('2d');
+			context.fillStyle = '#fff';
+			context.fillRect(0, 0, canvas.width, canvas.height);
+			context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+			resolve(canvas.toDataURL('image/jpeg', 0.82).split(',')[1] || data);
+		};
+		picture.src = `data:image/png;base64,${data}`;
+	});
 	const settled = async () => {
 		const until = Date.now() + 15_000;
 		await new Promise(resolve => setTimeout(resolve, 250));
@@ -326,7 +341,7 @@
 		if (mode !== 'page') return { error: stage.innerText.trim() || 'No page is open.' };
 		if (at && web.test(state.url) && new URL(state.url).origin !== at) return { error: 'The page changed by itself. Look at the screen again.', url: state.url };
 		if (action === 'console') return { url: state.url, text: lines.slice(-60).map(({ level, text, count }) => `${level}: ${text}${count > 1 ? ` (${count} times)` : ''}`).join('\n').slice(-8000) || 'The console is empty.' };
-		if (action === 'picture') { const data = await ask('shot'); return data ? { url: state.url, picture: data } : { error: 'The page could not be captured.' }; }
+		if (action === 'picture') { const data = await ask('shot'); return data ? { url: state.url, picture: await small(data) } : { error: 'The page could not be captured.' }; }
 		const before = lines.filter(({ level }) => level === 'error').length;
 		if (action === 'back') site('back');
 		else if (action === 'reload') site('reload');

@@ -1,6 +1,7 @@
 // The agent's hands on the rest of the computer. The IDE's native side does the work and decides what is allowed at the
 // moment of each step (native/crates/app/src/computer.rs); this asks the person and describes it to the model.
 import { tool } from 'anyclaude-sdk';
+import { typeOf } from './fit.mjs';
 
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: value }], isError });
 /** What the native side calls seeing the screen, where it otherwise names an app. */
@@ -47,6 +48,6 @@ export function computerTool({ act, mayUse, allowed }) {
 		if (reply.needs) return text(`${reply.needs} came in between. Take a new picture.`, true);
 		if (reply.error) return text(reply.error, true);
 		if (!reply.picture) return text(reply.text);
-		return { content: [{ type: 'text', text: `${reply.text}\n${FROM_SCREEN}` }, { type: 'image', data: reply.picture, mimeType: 'image/png' }] };
+		return { content: [{ type: 'text', text: `${reply.text}\n${FROM_SCREEN}` }, { type: 'image', data: reply.picture, mimeType: typeOf(reply.picture) }] };
 	});
 }

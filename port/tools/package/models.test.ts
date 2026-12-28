@@ -150,6 +150,18 @@ test('says what a slow model does, and stops waiting for one that went silent', 
 	expect(asked).toHaveLength(2);
 }, 20_000);
 
+test('a server that finds the conversation too large gets a smaller one', async () => {
+	const big = (body: any) => JSON.stringify(body.messages).length > 700_000;
+	answer = (_, body) => big(body) ? new Response('Request Entity Too Large FUNCTION_PAYLOAD_TOO_LARGE', { status: 413 })
+		: body.messages.some(({ role }: any) => role === 'tool') ? events([{ choices: [{ delta: { content: 'Done.' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }])
+		: events([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: 'a.txt', content: 'x'.repeat(1_000_000) }) } }] } }] }, { choices: [{ delta: {}, finish_reason: 'tool_calls' }] }]);
+	const { said, text, project } = await work('openai');
+	expect(said.filter(({ type }) => type === 'error')).toEqual([]);
+	expect(text).toBe('Done.');
+	expect(readFileSync(join(project, 'a.txt'), 'utf8')).toHaveLength(1_000_000);
+	expect(asked.map(({ body }) => big(body))).toEqual([false, true, false]);
+}, 20_000);
+
 test('messages sent while it works wait in line, and can go now, move and be taken back', async () => {
 	const last = (body: any) => body.messages.filter(({ role }: any) => role === 'user').at(-1).content;
 	let ask: (message: object) => void, hang = true;
