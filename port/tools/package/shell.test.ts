@@ -1,6 +1,6 @@
 // Commands of the agent on Windows. What a real cmd.exe does with them, port/tools/windows/try-shell.ps1 checks there.
 import { expect, test } from 'bun:test';
-import { oneLine, windowsShell } from '../../../extensions/pipilot-engine/shell.mjs';
+import { chained, oneLine, windowsShell } from '../../../extensions/pipilot-engine/shell.mjs';
 
 const where = { cwd: import.meta.dir, env: process.env as Record<string, string> };
 const sh = (name: string, more = {}) => ({ name, file: () => '/bin/sh', args: (line: string) => ['-c', line], ...more });
@@ -31,4 +31,27 @@ test.skipIf(process.platform === 'win32')('with no shell that answers, the agent
 	expect(exitCode).toBe(127);
 	expect(output).toContain('nothing was run or checked');
 	expect(output).toContain('dead: exit 255, no output. gone: not installed.');
+});
+
+test('PowerShell takes over when cmd.exe fails again and again, and only then', async () => {
+	if (process.platform === 'win32') return;
+	const make = () => { const said: string[] = []; return { said, run: windowsShell({ ways: [sh('cmd.exe'), sh('PowerShell', { note: 'Now PowerShell.' })], log: (text: string) => said.push(text) }) }; };
+	const broken = make();
+	const lost = "echo \"'foo' is not recognized as an internal or external command\"; exit 1";
+	expect((await broken.run(lost, where)).output).not.toContain('PowerShell');
+	expect((await broken.run(lost, where)).output).toContain('[Now PowerShell.]');
+	expect(await broken.run('echo hi', where)).toEqual({ output: 'hi', exitCode: 0 });
+	expect(broken.said).toEqual(['cmd.exe failed 2 times in a row, so commands run through PowerShell.']);
+	// Tests that fail are not the shell's fault, until nothing works.
+	const failing = make();
+	for (const line of ['exit 1', 'exit 1', 'exit 1', 'echo fine', 'exit 1', 'exit 1', 'exit 1']) await failing.run(line, where);
+	expect(failing.said).toEqual([]);
+	await failing.run('exit 1', where);
+	expect(failing.said.length).toBe(1);
+});
+
+test('commands joined for cmd.exe say the same in PowerShell', () => {
+	expect(chained('npm test')).toBe('npm test');
+	expect(chained('cd app && npm ci && npm test')).toBe('cd app; if ($?) { npm ci; if ($?) { npm test } }');
+	expect(chained('npm test || echo "a && b"')).toBe('npm test; if (-not $?) { echo "a && b" }');
 });

@@ -1,6 +1,7 @@
 // Commands on Windows. The SDK hands cmd.exe a line whose quotes Node wrote for a C program: cmd reads them otherwise,
 // so `node -e "a b"` breaks and an exit code gets lost. Here the line goes as it is. On some computers cmd.exe answers
-// nothing at all, so the first command looks for a shell that does.
+// nothing at all, or fails again and again: PowerShell then takes over, with its rule against scripts lifted for the
+// commands it runs (`-ExecutionPolicy Bypass`), and nowhere else.
 import cp from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,8 +13,8 @@ const gitBash = () => [process.env.ProgramFiles, process.env['ProgramFiles(x86)'
 export const WAYS = [
 	cmd,
 	{ ...cmd, name: 'cmd.exe, through a file', toFile: true },
+	{ name: 'PowerShell', file: () => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'), args: line => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(`$ProgressPreference='SilentlyContinue'\n[Console]::OutputEncoding=[Text.Encoding]::UTF8\n${chained(line)}\nif ($LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $?) { exit 1 }`, 'utf16le').toString('base64')], note: 'cmd.exe does not work well on this computer, so commands now run in Windows PowerShell 5.1. Write them for PowerShell.' },
 	{ name: 'Git Bash', file: gitBash, args: line => ['-c', line], note: 'cmd.exe does not answer on this computer, so commands run in Git Bash. Write them for bash.' },
-	{ name: 'PowerShell', file: () => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'), args: line => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(`$ProgressPreference='SilentlyContinue'\n${line}\nif ($LASTEXITCODE) { exit $LASTEXITCODE }`, 'utf16le').toString('base64')], note: 'cmd.exe does not answer on this computer, so commands run in Windows PowerShell 5.1. Write them for it: it has no `&&`.' },
 ];
 
 /** cmd.exe runs the first line only: the others follow it with `&`, which goes on after a failure as a shell script does. */
@@ -27,6 +28,24 @@ export function oneLine(command) {
 	}
 	return line;
 }
+
+/** Windows PowerShell has no `&&` and `||`: a line with them says the same with `$?`. */
+export function chained(command) {
+	return command.split('\n').map(line => {
+		const parts = [''], joins = [];
+		let quote;
+		for (let at = 0; at < line.length; at++) {
+			const c = line[at], two = line.slice(at, at + 2);
+			if (quote) { if (c === quote) quote = undefined; } else if (c === '"' || c === "'") quote = c;
+			if (!quote && (two === '&&' || two === '||')) { joins.push(two); parts.push(''); at++; } else parts[parts.length - 1] += c;
+		}
+		if (!joins.length || quote || parts.some(part => !part.trim())) return line;
+		return parts[0].trim() + joins.map((join, index) => `; if (${join === '&&' ? '$?' : '-not $?'}) { ${parts[index + 1].trim()}`).join('') + ' }'.repeat(joins.length);
+	}).join('\n');
+}
+
+/** What cmd.exe says when it could not run a line, unlike a program that ran and failed. */
+const NOT_RUN = /is not recognized as an internal or external command|was unexpected at this time|syntax (of the command )?is incorrect|input line is too long|\[failed to start /i;
 
 function start(way, line, { cwd, env, timeoutMs }) {
 	const file = way.file();
@@ -60,7 +79,7 @@ function start(way, line, { cwd, env, timeoutMs }) {
 
 /** Runs commands with the first way that answers. `ways` and `log` are for the tests and the IDE's output. */
 export function windowsShell({ ways = WAYS, log = () => {} } = {}) {
-	let chosen, told = false;
+	let chosen, told, missed = 0, failed = 0, stay = false;
 	const answers = async (way, where) => { const reply = await start(way, 'echo pipilot-shell', { ...where, timeoutMs: 15_000 }); return { ok: reply.output.includes('pipilot-shell'), way, ...reply }; };
 	async function choose(where) {
 		const tried = [];
@@ -84,7 +103,19 @@ export function windowsShell({ ways = WAYS, log = () => {} } = {}) {
 			try { way = await chosen; } catch (error) { chosen = undefined; return { output: error.message, exitCode: 127 }; }
 			result = await start(way, command, { ...where, timeoutMs });
 		}
-		if (way.note && !told) { told = true; result.output = `[${way.note}]\n${result.output}`; }
+		// Again and again: two lines it could not run, or four failures, in a row. PowerShell runs the next ones.
+		failed = result.exitCode ? failed + 1 : 0;
+		missed = result.exitCode && (NOT_RUN.test(result.output) || [255, 9009].includes(result.exitCode)) ? missed + 1 : 0;
+		const next = ways.find(other => other.name === 'PowerShell');
+		if (!stay && next && /^cmd/.test(way.name) && (missed >= 2 || failed >= 4)) {
+			stay = true;
+			if ((await answers(next, where)).ok) {
+				chosen = Promise.resolve(next); told = next;
+				log(`cmd.exe failed ${failed} times in a row, so commands run through PowerShell.`);
+				result.output += `\n[${next.note}]`;
+			}
+		}
+		if (way.note && told !== way) { told = way; result.output = `[${way.note}]\n${result.output}`; }
 		return result;
 	};
 }

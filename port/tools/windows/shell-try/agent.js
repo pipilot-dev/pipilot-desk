@@ -36,7 +36,9 @@ const COMMANDS = ['echo hi', 'cd', 'node -v', 'npm --version', 'npm run typechec
 	const own = windowsShell({ log });
 	for (const line of [...COMMANDS, 'exit 255', 'echo a > made.txt\ntype made.txt\ndel made.txt', 'set A=1\nnode -p "process.env.A + 2"']) await asked('own', own, line);
 	await asked('own', own, 'ping -n 30 127.0.0.1', { timeoutMs: 2000 });
-	for (const [index, way] of WAYS.entries()) if (index) { const run = windowsShell({ ways: [dead, way], log }); for (const line of ['npm run typecheck', 'node -e "console.log(1 + 1)"', 'node -e "process.exit(3)"', 'echo one\necho two']) await asked(way.name, run, line); }
+	for (const [index, way] of WAYS.entries()) if (index) { const run = windowsShell({ ways: [dead, way], log }); for (const line of ['npm run typecheck', 'cd . && npm run typecheck && node -v', 'node -e "console.log(1 + 1)"', 'node -e "process.exit(3)"', 'nosuchprogram', 'echo one\necho two']) await asked(way.name, run, line); }
+	const tired = windowsShell({ log });
+	for (const line of ['nosuchprogram', 'nosuchprogram', 'npm run typecheck', 'Get-Location']) await asked('tired', tired, line);
 	await asked('none', windowsShell({ ways: [dead], log }), 'echo hi');
 	result.done = true; save();
 })();

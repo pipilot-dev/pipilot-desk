@@ -579,6 +579,9 @@ impl Chat {
             self.title.set(session.title.clone());
             self.title.input.select_all();
             window.focus(&self.title.focus.clone(), cx);
+        } else {
+            // The pressed button is gone from the row: Escape still has to reach the chat.
+            window.focus(&self.focus.clone(), cx);
         }
         cx.notify();
     }
