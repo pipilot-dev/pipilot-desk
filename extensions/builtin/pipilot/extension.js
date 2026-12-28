@@ -19,7 +19,7 @@ const Computer = require('./computer.js');
 const Cloud = require('./cloud.js');
 
 /** What the agent on this computer says about the conversation it works on. */
-const LOCAL = new Set(['user', 'text', 'tool', 'toolResult', 'permission', 'question', 'error', 'notice', 'busy', 'queued', 'unqueued', 'delivered', 'returned', 'history', 'title']);
+const LOCAL = new Set(['user', 'text', 'tool', 'toolResult', 'permission', 'question', 'error', 'notice', 'busy', 'queued', 'unqueued', 'delivered', 'returned', 'queueOrder', 'doing', 'history', 'title']);
 
 exports.activate = context => {
 	const output = vscode.window.createOutputChannel('PiPilot');
@@ -313,6 +313,8 @@ exports.activate = context => {
 				case 'prompt': { const text = withFiles(String(message.text), message.files, true); if (text === undefined) return; chat.draft = { text: '', mode: message.mode }; cloud.send({ type: 'prompt', text, images: message.images, mode: message.mode }); return; }
 				case 'answer': post({ type: 'answered', id: message.id, value: message.value }); cloud.send({ type: 'answer', id: message.id, value: message.value }); return;
 				case 'stop': case 'unqueue': cloud.send(message); return;
+				// The agent there does not know these.
+				case 'sendNow': case 'takeBack': case 'reorder': return;
 				// The agent there names files by their place in the sandbox.
 				case 'openFile': message = { ...message, path: String(message.path).replace(/^\/work\//, '') }; break;
 				case 'open': cloud.detach(); break;
@@ -372,7 +374,7 @@ exports.activate = context => {
 			case 'cloudDelete': await cloud.remove(); break;
 			case 'model': await models.choose(message.id); break;
 			case 'tier': if (models.chosen) await models.choose(); send(message); break;
-			case 'account': case 'stop': case 'unqueue': case 'sessions': case 'open': case 'deleteChat': case 'renameChat': case 'signIn': send(message); break;
+			case 'account': case 'stop': case 'unqueue': case 'sendNow': case 'takeBack': case 'reorder': case 'sessions': case 'open': case 'deleteChat': case 'renameChat': case 'signIn': send(message); break;
 		}
 	}
 

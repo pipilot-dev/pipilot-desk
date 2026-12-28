@@ -99,6 +99,12 @@ fn a_repeated_or_missing_title_falls_back_to_the_tool_s_words() {
 }
 
 #[test]
+fn words_after_a_hidden_step_are_another_paragraph() {
+    let story = told(&[json!({ "type": "text", "text": "PNG " }), json!({ "type": "text", "text": "export." }), tool("1", "todo_write", json!({ "todos": [{ "content": "Draw", "status": "pending" }] })), result("1", "", false), json!({ "type": "text", "text": "Now I" }), json!({ "type": "text", "text": "'ll write" })]);
+    assert!(matches!(story.items.as_slice(), [Item::Reply { text, .. }] if text == "PNG export.\n\nNow I'll write"));
+}
+
+#[test]
 fn refusals_are_not_failures() {
     let story = told(&[tool("1", "bash", json!({ "command": "ls" })), result("1", "Permission denied: The user declined", true)]);
     assert_eq!(steps(&story, 0).steps[0].state, State::Skipped);
@@ -323,6 +329,65 @@ fn another_conversation_replaces_everything(cx: &mut TestAppContext) {
         assert!(!chat.busy && chat.story.items.len() == 2);
         assert_eq!(chat.story.last_prompt.as_ref().map(|prompt| prompt.text.as_str()), Some("New"));
     });
+}
+
+/// The row under the message stays in its box at any width of the panel, with the longest labels and while it works.
+#[gpui::test]
+fn the_message_box_holds_its_buttons_at_any_width(cx: &mut TestAppContext) {
+    let (_, chat, _, cx) = open(cx);
+    tell(&chat, &[
+        json!({ "type": "autoApprove", "value": true }),
+        json!({ "type": "usage", "usage": { "plan": "Command", "premiumLimit": -1 } }),
+        json!({ "type": "models", "models": [{ "id": "own", "label": "A model with a very long name of its own", "hint": "" }], "chosen": "own" }),
+        json!({ "type": "busy", "busy": true }),
+    ], cx);
+    let mut widths = Vec::new();
+    for window in (260..1300).step_by(20) {
+        cx.simulate_resize(size(px(window as f32), px(900.)));
+        cx.run_until_parked();
+        let width = chat.read_with(cx, |chat, _| chat.width.get());
+        let (chat, composer) = (cx.debug_bounds("pipilot-chat").unwrap(), cx.debug_bounds("composer").unwrap());
+        let (send, usage) = (cx.debug_bounds("send").unwrap(), cx.debug_bounds("usage").unwrap());
+        assert!(send.left() > composer.left() && send.right() < composer.right() && send.bottom() < composer.bottom(), "at {width:?} the button {send:?} leaves the box {composer:?}");
+        assert!(usage.right() <= composer.right() && composer.right() < chat.right(), "at {width:?} the line under the box leaves it: {usage:?} {composer:?}");
+        widths.push(f32::from(width));
+    }
+    assert!(widths.iter().any(|width| *width < 320.) && widths.iter().any(|width| *width > 600.), "{widths:?}");
+}
+
+/// A waiting message goes now, changes, moves and is taken away with the mouse.
+#[gpui::test]
+fn waiting_messages_are_sent_edited_moved_and_removed(cx: &mut TestAppContext) {
+    let (_, chat, sent, cx) = open(cx);
+    tell(&chat, &[json!({ "type": "busy", "busy": true }), json!({ "type": "queued", "id": 1, "text": "One" }), json!({ "type": "queued", "id": 2, "text": "Two" }), json!({ "type": "queued", "id": 3, "text": "Three" })], cx);
+    for (button, kind) in [("send-now-1", "sendNow"), ("take-back-1", "takeBack"), ("unqueue-1", "unqueue")] {
+        let at = cx.debug_bounds(button).unwrap().center();
+        cx.simulate_click(at, Modifiers::none());
+        assert_eq!(*sent.borrow().last().unwrap(), json!({ "type": kind, "id": 2 }));
+    }
+    let (from, to) = (cx.debug_bounds("waiting-2").unwrap(), cx.debug_bounds("waiting-0").unwrap());
+    let grab = point(from.left() + px(14.), from.center().y);
+    cx.simulate_mouse_down(grab, gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(grab - point(px(0.), px(12.)), gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to.center(), gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(to.center(), gpui::MouseButton::Left, Modifiers::none());
+    assert_eq!(*sent.borrow().last().unwrap(), json!({ "type": "reorder", "id": 3, "to": 0 }));
+    tell(&chat, &[json!({ "type": "queueOrder", "ids": [3, 1, 2] }), json!({ "type": "unqueued", "id": 1 }), json!({ "type": "returned", "texts": ["One"] })], cx);
+    chat.read_with(cx, |chat, _| {
+        assert_eq!(chat.facts.queued.iter().map(|waiting| waiting.text.as_str()).collect::<Vec<_>>(), ["Three", "Two"]);
+        assert_eq!(chat.message.input.value, "One");
+    });
+}
+
+/// A slow model says what it does; an answer the person owes is not talked over.
+#[gpui::test]
+fn says_what_the_model_does(cx: &mut TestAppContext) {
+    let (_, chat, _, cx) = open(cx);
+    let doing = |chat: &Entity<Chat>, cx: &mut VisualTestContext| chat.read_with(cx, |chat, _| chat.story.doing.clone());
+    tell(&chat, &[json!({ "type": "busy", "busy": true }), json!({ "type": "doing", "text": "Waiting for Mine" })], cx);
+    assert_eq!(doing(&chat, cx), "Waiting for Mine");
+    tell(&chat, &[json!({ "type": "permission", "id": 1, "tool": "bash", "input": { "command": "ls" } }), json!({ "type": "doing", "text": "Thinking" })], cx);
+    assert_eq!(doing(&chat, cx), "Waiting for you");
 }
 
 /// Every text colour reads on what it lies on, in the themes people use, high contrast included.

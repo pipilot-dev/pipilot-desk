@@ -334,7 +334,12 @@ impl Chat {
             "changes" => self.facts.changed = list_of(&message["files"]).map(|file| Changed { path: text(&file["path"]), status: text(&file["status"]) }).collect(),
             "queued" => self.facts.queued.push(Waiting { id: message["id"].clone(), text: text(&message["text"]) }),
             "unqueued" | "delivered" => self.facts.queued.retain(|waiting| waiting.id != message["id"]),
+            "queueOrder" => {
+                let place = |waiting: &Waiting| list_of(&message["ids"]).position(|id| *id == waiting.id);
+                self.facts.queued.sort_by_key(place);
+            }
             "returned" => {
+                list_of(&message["images"]).filter_map(Value::as_str).for_each(|url| self.take_data_url(url, cx));
                 if message["all"] == true {
                     self.facts.queued.clear();
                 }
@@ -342,6 +347,8 @@ impl Chat {
                 self.set_message(words.join("\n"), cx);
             }
             "busy" => self.set_busy(message["busy"] == true, message["since"].as_f64(), cx),
+            // What the model does before anything of it can be shown: thinks, waits, or writes a long file.
+            "doing" if self.busy && self.story.asks.is_empty() => self.story.doing = text(&message["text"]),
             "quote" => {
                 let words: Vec<String> = [self.message.input.value.clone(), text(&message["text"])].into_iter().filter(|text| !text.is_empty()).collect();
                 self.set_message(words.join("\n"), cx);

@@ -142,6 +142,8 @@ pub struct Ask {
 #[derive(Default)]
 pub struct Story {
     pub items: Vec<Item>,
+    /// A step that is not shown came after the last words: the next ones are another paragraph.
+    paused: bool,
     /// The items that changed since they were last drawn.
     pub changed: Vec<usize>,
     pub todos: Vec<Todo>,
@@ -217,6 +219,7 @@ impl Story {
     }
 
     fn user(&mut self, message: &Value) {
+        self.paused = false;
         let text = text(&message["text"]);
         let prompt = Prompt { words: markdown::words(&text), text, mode: Mode::from(&message["mode"]), images: message["images"].as_array().into_iter().flatten().filter_map(picture).collect() };
         self.last_prompt = Some(prompt.clone());
@@ -225,6 +228,9 @@ impl Story {
 
     fn text(&mut self, more: &str) {
         if let Some(Item::Reply { text, blocks }) = self.items.last_mut() {
+            if std::mem::take(&mut self.paused) {
+                text.push_str("\n\n");
+            }
             text.push_str(more);
             *blocks = None;
             self.changed.push(self.items.len() - 1);
@@ -256,6 +262,7 @@ impl Story {
     fn tool(&mut self, message: &Value) {
         let (name, input, call) = (message["name"].as_str().unwrap_or_default(), &message["input"], text(&message["id"]));
         let look = tools::look(name, input);
+        self.paused = matches!(look.kind, Kind::Todo | Kind::Hidden);
         match look.kind {
             Kind::Todo => return self.plan(&input["todos"]),
             Kind::Hidden => return self.questions.push(call),

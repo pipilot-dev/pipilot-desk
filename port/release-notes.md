@@ -26,7 +26,7 @@ These builds are not signed with a paid Windows or Apple certificate yet, so you
 **Build by describing**
 - Say what you want on the Welcome page, choose a folder, and PiPilot starts building there.
 - The agent reads your project, edits files, runs commands and checks its own result. It asks first, unless you choose Run freely.
-- Agent, Plan and Ask modes, `@` for files, `/` for commands, and follow-ups while it works.
+- Agent, Plan and Ask modes, `@` for files, `/` for commands, and follow-ups while it works: reorder them, edit them or send one right away.
 - Every change is shown as a diff. Keep it, or undo one file or all of them.
 - Chats are saved by project. Search, rename or delete them.
 

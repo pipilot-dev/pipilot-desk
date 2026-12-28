@@ -190,6 +190,16 @@ class PromptQueue extends MessageQueue {
 	prompts = new Map();
 	/** A prompt keeps the id it came with; one without gets the queue's. */
 	add(prompt) { const id = this.push(contentOf(prompt)); prompt.id ??= id; this.prompts.set(id, prompt); keep(); return prompt.id; }
+	at(id) { return this.items.findIndex(message => this.prompts.get(message.id).id === id); }
+	ids() { return this.items.map(message => this.prompts.get(message.id).id); }
+	/** Puts a message at another place in the line, and says what the line is now. */
+	move(id, to) {
+		const from = this.at(id);
+		if (from < 0) return;
+		this.items.splice(Math.max(0, Math.min(to, this.items.length - 1)), 0, ...this.items.splice(from, 1));
+		keep();
+		send({ type: 'queueOrder', ids: this.ids() });
+	}
 	drop(id) { const message = this.list().find(waiting => this.prompts.get(waiting.id).id === id); return !!message && this.remove(message.id); }
 	shift() {
 		if (!turnSent) return undefined;
@@ -206,6 +216,8 @@ class PromptQueue extends MessageQueue {
 	}
 }
 let queue = new PromptQueue();
+/** Where the message was that the person took back to change it: what they send next goes there. */
+let takenFrom;
 const promptsLeft = () => onFree || own || !plan || plan.premiumLimit === undefined || plan.premiumLimit < 0 || plan.standardLimit < 0 ? Infinity
 	: Math.max(0, plan.premiumLimit - plan.premiumUsed) + Math.max(0, plan.standardLimit - plan.standardUsed) - chargedSincePlan;
 async function showUsage() {
@@ -229,7 +241,7 @@ function createAgent(resume) {
 	agent = new PiPilotAgent({
 		withoutAccount: signedOut,
 		contextLimit: own?.context,
-		ownModel: (messages, options) => { if (onFree || !own) return undefined; answering = own; return own.streamChat(messages, options); },
+		ownModel: (messages, options) => { if (onFree || !own) return undefined; answering = own; turnSent = true; return own.streamChat(messages, { ...options, doing: text => send({ type: 'doing', text }) }); },
 		cwd, tier, yolo: false, sessionId, resume,
 		addendum: cloud ? CLOUD_ADDENDUM(leftOut) : ADDENDUM + (computerUse ? COMPUTER_ON : COMPUTER_OFF),
 		headers: modelHeaders,
@@ -393,6 +405,17 @@ function replay(transcript) {
 	});
 }
 
+/** Ends the work and empties the line. */
+function endWork() {
+	for (const resolve of waiting.values()) resolve(undefined);
+	waiting.clear();
+	queue = new PromptQueue();
+	// The CLI's loop ends for good when aborted: the next message starts a new one on the saved conversation.
+	agent?.abort();
+	agent = undefined;
+	if (sessionId) createAgent(true);
+}
+
 const handlers = {
 	account: () => account(),
 	prompt: async ({ id, text, images, mode: chosen, free, replaces, again }) => {
@@ -404,7 +427,31 @@ const handlers = {
 		if (!running) return run(prompt);
 		// Refused here because the server's refusal would end the run that is under way.
 		if (promptsLeft() - queue.size <= 0) { send({ type: 'returned', texts: [text] }); send({ type: 'notice', text: 'You have no prompts left today for another message. The current work continues.' }); return; }
-		send({ type: 'queued', id: queue.add(prompt), text });
+		const at = queue.add(prompt);
+		send({ type: 'queued', id: at, text });
+		if (takenFrom !== undefined && takenFrom < queue.size - 1) queue.move(at, takenFrom);
+		takenFrom = undefined;
+	},
+	reorder: ({ id, to }) => queue.move(id, Number(to) || 0),
+	/** Back in the message box, to change it there. */
+	takeBack: ({ id }) => {
+		const at = queue.at(id);
+		if (at < 0) return;
+		const { text, images } = queue.prompts.get(queue.list()[at].id);
+		queue.drop(id);
+		keep();
+		takenFrom = at;
+		send({ type: 'unqueued', id });
+		send({ type: 'returned', texts: [text], images: images.map(({ type, data }) => `data:${type};base64,${data}`) });
+	},
+	/** Ends what the agent does now, and goes on with this message. The others wait on. */
+	sendNow: ({ id }) => {
+		if (!running || queue.at(id) < 0) return;
+		queue.move(id, 0);
+		const line = queue.list().map(message => queue.prompts.get(message.id));
+		endWork();
+		// `run` takes the first of them once the work has ended.
+		for (const prompt of line) queue.add(prompt);
 	},
 	unqueue: ({ id }) => { if (queue.drop(id)) { keep(); send({ type: 'unqueued', id }); } },
 	answer: ({ id, value }) => {
@@ -464,15 +511,9 @@ const handlers = {
 		return handlers.prompt({ ...more, text: question, free: { answer: { text, size } } });
 	},
 	stop: () => {
-		for (const resolve of waiting.values()) resolve(undefined);
-		waiting.clear();
-		// The CLI's loop ends for good when aborted: the next message starts a new one on the saved conversation.
 		const undelivered = queue.list().map(message => queue.prompts.get(message.id).text);
-		queue = new PromptQueue();
 		if (undelivered.length) send({ type: 'returned', texts: undelivered, all: true });
-		agent?.abort();
-		agent = undefined;
-		if (sessionId) createAgent(true);
+		endWork();
 	},
 	tier: ({ value }) => { if (TIERS.includes(value)) { tier = value; agent?.setTier(value); } },
 	ownModel: ({ model }) => {

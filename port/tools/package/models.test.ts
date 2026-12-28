@@ -79,7 +79,7 @@ async function work(kind: string, more = {}) {
 	read: for await (const part of child.stdout) {
 		const lines = (rest + decoder.decode(part)).split('\n');
 		rest = lines.pop()!;
-		for (const line of lines) { said.push(JSON.parse(line)); if (said.at(-1).type === 'busy' && !said.at(-1).busy) break read; }
+		for (const line of lines) { said.push(JSON.parse(line)); if (said.at(-1).type === 'browser') send({ type: 'answer', id: said.at(-1).id, value: { picture: 'iVBORw0KGgo=', url: 'http://127.0.0.1:1/index.html' } }); if (said.at(-1).type === 'busy' && !said.at(-1).busy) break read; }
 	}
 	child.kill();
 	await child.exited;
@@ -120,6 +120,70 @@ test('a refusal is told in words, and is not sent on to PiPilot', async () => {
 	expect(said.find(({ type }) => type === 'error').text).toBe('Mine asks for a key. Add yours under Models.');
 	expect(pipilot.join('\n')).not.toContain('Write a.txt');
 }, 40_000);
+
+test('a picture of the preview does not end the work of a model that reads only text', async () => {
+	const pictures = (body: any) => JSON.stringify(body.messages).includes('iVBORw0KGgo=');
+	answer = (_, body) => pictures(body) ? Response.json({ error: { message: 'This model supports text input only. This conversation contains an image.' } }, { status: 400 })
+		: body.messages.some(({ role }: any) => role === 'tool') ? events([{ choices: [{ delta: { content: 'Done.' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }])
+		: events([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'mcp__ide__preview', arguments: '{"action":"screenshot","target":"web"}' } }] } }] }, { choices: [{ delta: {}, finish_reason: 'tool_calls' }] }]);
+	const { said, text } = await work('openai');
+	expect(said.filter(({ type }) => type === 'error')).toEqual([]);
+	expect(text).toBe('Done.');
+	expect(asked.map(({ body }) => pictures(body))).toEqual([false, true, false]);
+	expect(JSON.stringify(asked[2].body.messages)).toContain('This model reads only text');
+}, 20_000);
+
+test('says what a slow model does, and stops waiting for one that went silent', async () => {
+	const call = (args: string, name?: string) => ({ choices: [{ delta: { tool_calls: [{ index: 0, ...name ? { id: 'c1', type: 'function' } : {}, function: { name, arguments: args } }] } }] });
+	const parts = [{ choices: [{ delta: { reasoning_content: 'Hm' } }] }, call('{"path":"src/a.txt","content":"', 'write_file'), call('x'.repeat(5000)), call('"}'), { choices: [{ delta: {}, finish_reason: 'tool_calls' }] }];
+	answer = (_, body) => new Response(new ReadableStream({ async start(controller) {
+		// The second request gets a beginning and nothing after it.
+		if (body.messages.some(({ role }: any) => role === 'tool')) { controller.enqueue(new TextEncoder().encode(': kept\n\n')); return; }
+		for (const part of parts) { controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(part)}\n\n`)); await Bun.sleep(600); }
+		controller.close();
+	} }), { headers: { 'content-type': 'text/event-stream' } });
+	const { said, project } = await work('openai', { patience: { silentFor: 2000, waitingAfter: 1000 } });
+	const doing = said.filter(({ type }) => type === 'doing').map(({ text }) => text);
+	expect(readFileSync(join(project, 'src/a.txt'), 'utf8')).toHaveLength(5000);
+	expect(doing).toEqual(['Thinking', 'Writing a.txt', 'Writing a.txt · 5 KB', 'Thinking', 'Waiting for Mine']);
+	expect(said.filter(({ type }) => type === 'error').map(({ text }) => text)).toEqual([expect.stringMatching(/^Mine sent nothing for .* so PiPilot stopped waiting/)]);
+	expect(asked).toHaveLength(2);
+}, 20_000);
+
+test('messages sent while it works wait in line, and can go now, move and be taken back', async () => {
+	const last = (body: any) => body.messages.filter(({ role }: any) => role === 'user').at(-1).content;
+	let ask: (message: object) => void, hang = true;
+	const said: any[] = [], seen = async (what: (message: any) => boolean) => { for (let i = 0; i < 400 && !said.some(what); i++) await Bun.sleep(25); return said.find(what); };
+	const users = (body: any) => body.messages.filter(({ role }: any) => role === 'user').map(({ content }: any) => JSON.stringify(content));
+	answer = () => hang ? new Response(new ReadableStream({ start() {} }), { headers: { 'content-type': 'text/event-stream' } })
+		: events([{ choices: [{ delta: { content: 'Done.' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }]);
+	const home = mkdtempSync(join(base, 'home-')), at = `http://127.0.0.1:${account.port}`;
+	const child = Bun.spawn([process.execPath, engine, home], { cwd: home, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore', env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, PIPILOT_SUPABASE_URL: at, PIPILOT_API_ROOT: at, PIPILOT_LLM_BASE: at } });
+	ask = message => { child.stdin.write(`${JSON.stringify(message)}\n`); child.stdin.flush(); };
+	void (async () => { let rest = ''; const decoder = new TextDecoder(); for await (const part of child.stdout) { const lines = (rest + decoder.decode(part)).split('\n'); rest = lines.pop()!; for (const line of lines) said.push(JSON.parse(line)); } })();
+	ask({ type: 'ownModel', model: { provider: 'mine', name: 'Mine', kind: 'openai', baseUrl: `${root}/v1`, model: 'big-one', key: 'k', context: 100_000 } });
+	ask({ type: 'prompt', id: 'a', text: 'Build the shop', mode: 'agent' });
+	for (let i = 0; i < 400 && !asked.length; i++) await Bun.sleep(25);
+	for (const id of ['b', 'c', 'd']) ask({ type: 'prompt', id, text: `Message ${id}`, mode: 'agent', images: id === 'c' ? [{ type: 'image/png', data: 'iVBORw0KGgo=' }] : [] });
+	ask({ type: 'reorder', id: 'd', to: 0 });
+	expect((await seen(({ type }) => type === 'queueOrder')).ids).toEqual(['d', 'b', 'c']);
+	// Changed in the message box, it goes back to its place.
+	ask({ type: 'takeBack', id: 'b' });
+	expect(await seen(({ type }) => type === 'returned')).toEqual({ type: 'returned', texts: ['Message b'], images: [] });
+	ask({ type: 'prompt', id: 'e', text: 'Message b, better', mode: 'agent' });
+	expect((await seen(({ type, ids }) => type === 'queueOrder' && ids.includes('e'))).ids).toEqual(['d', 'e', 'c']);
+	hang = false;
+	ask({ type: 'sendNow', id: 'c' });
+	await seen(({ type, busy }) => type === 'busy' && !busy);
+	child.kill();
+	await child.exited;
+	expect(said.filter(({ type }) => type === 'error')).toEqual([]);
+	expect(said.filter(({ type }) => type === 'delivered').map(({ id }) => id)).toEqual(['a', 'c', 'd', 'e']);
+	expect(said.filter(({ type }) => type === 'busy' ).at(-1).busy).toBe(false);
+	// The model still knows what it was doing when it was interrupted.
+	expect(users(asked[1].body).join('\n')).toMatch(/Build the shop[\s\S]*Message c/);
+	expect(JSON.stringify(last(asked.at(-1)!.body))).toContain('Message b, better');
+}, 30_000);
 
 test('any number of servers of either kind, each with its own key and models', async () => {
 	const { models } = make();

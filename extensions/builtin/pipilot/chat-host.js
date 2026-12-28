@@ -50,6 +50,7 @@ module.exports = class ChatHost {
 		if (message.type === 'account') delete this.state.signInUrl;
 		if (message.type === 'queued') this.queued.push(message);
 		if (message.type === 'unqueued' || message.type === 'delivered') this.queued = this.queued.filter(({ id }) => id !== message.id);
+		if (message.type === 'queueOrder') this.queued.sort((a, b) => message.ids.indexOf(a.id) - message.ids.indexOf(b.id));
 		if (message.type === 'returned' && message.all) this.queued = [];
 		for (const { webview } of this.views) webview.postMessage(message);
 	}

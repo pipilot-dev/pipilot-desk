@@ -324,7 +324,10 @@ impl Chat {
     }
 
     fn composer(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let narrow = self.width.get() < px(430.);
+        let width = self.width.get();
+        let narrow = width < px(430.);
+        // The labels give way before the buttons do: first what Auto says, then the mode's name, then the model's end.
+        let (auto_label, mode_label) = (width >= px(500.), width >= px(415.));
         let there = self.in_cloud();
         let hint: SharedString = match (self.busy, narrow) {
             (true, _) => "Add a follow-up".into(),
@@ -347,6 +350,7 @@ impl Chat {
         let special = self.mode != Mode::Agent;
         let bar = div()
             .flex()
+            .when(width < px(300.), |bar| bar.flex_wrap())
             .items_center()
             .gap(px(2.))
             .mt(px(9.))
@@ -359,12 +363,13 @@ impl Chat {
                     .text_color(if special { ember } else { self.ink.text })
                     .children(mode_menu)
                     .child(icon(mode_words(self.mode).0, 16., if special { ember } else { soft }))
-                    .child(self.mode.label())
+                    .when(mode_label, |pill| pill.child(self.mode.label()))
+                    .when(!mode_label, |pill| pill.tooltip(self.ink.tip(self.mode.label())))
                     .child(icon("chevron", 12., faint))
                     .on_click(cx.listener(|chat, _, window, cx| chat.toggle_menu(MenuKind::Mode, window, cx))),
             )
             .children((!self.facts.tiers.is_empty() && !there).then(|| {
-                self.pill("tier", format!("Model: {tier_name}")).children(tier_menu).child(tier_name.clone()).child(icon("chevron", 12., faint)).on_click(cx.listener(|chat, _, window, cx| chat.toggle_menu(MenuKind::Tier, window, cx)))
+                self.pill("tier", format!("Model: {tier_name}")).flex_shrink_1().min_w_0().children(tier_menu).tooltip(self.ink.tip(format!("Model: {tier_name}"))).child(div().min_w_0().max_w(px(220.)).truncate().child(tier_name.clone())).child(icon("chevron", 12., faint)).on_click(cx.listener(|chat, _, window, cx| chat.toggle_menu(MenuKind::Tier, window, cx)))
             }))
             // In the cloud the model is chosen when it goes there, and there is nobody to ask.
             .children((!special && !there).then(|| {
@@ -374,16 +379,23 @@ impl Chat {
                     .tooltip(self.ink.tip(if free { "PiPilot edits and runs commands without asking" } else { "PiPilot asks before it edits or runs commands" }))
                     .children(auto_menu)
                     .child(icon(if free { "bolt" } else { "shield" }, 16., color))
-                    .when(!narrow, |pill| pill.child(if free { "Runs freely" } else { "Asks first" }))
+                    .when(auto_label, |pill| pill.child(if free { "Runs freely" } else { "Asks first" }))
                     .on_click(cx.listener(|chat, _, window, cx| chat.toggle_menu(MenuKind::Auto, window, cx)))
             }))
-            .child(div().flex_1())
-            .children(crate::dictation::AVAILABLE.then(|| {
-                let on = self.listening.is_some();
-                let label = if on { "Stop listening" } else { "Speak" };
-                self.ink.round("speak", "mic", 32., label).when(on, |button| button.bg(ember).text_color(self.ink.on_ember)).mr(px(4.)).on_click(cx.listener(|chat, _, window, cx| chat.dictate(window, cx)))
-            }))
-            .child(self.send_button(cx));
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.))
+                    .ml_auto()
+                    .children((crate::dictation::AVAILABLE || cfg!(test)).then(|| {
+                        let on = self.listening.is_some();
+                        let label = if on { "Stop listening" } else { "Speak" };
+                        self.ink.round("speak", "mic", 32., label).when(on, |button| button.bg(ember).text_color(self.ink.on_ember)).on_click(cx.listener(|chat, _, window, cx| chat.dictate(window, cx)))
+                    }))
+                    .child(self.send_button(cx)),
+            );
         let edge = self.ink.edge;
         let pictures = (!self.pictures.is_empty()).then(|| {
             div().flex().flex_wrap().gap(px(9.)).px(px(6.)).pb(px(11.)).children(self.pictures.iter().enumerate().map(|(index, picture)| {
@@ -452,6 +464,7 @@ impl Chat {
         let field = self.draw_field(FieldId::Message, hint, (f32::from(window.viewport_size().height) * 0.38).max(120.), window, cx);
         div()
             .id("composer")
+            .debug_selector(|| "composer".into())
             .relative()
             .cursor_text()
             .on_mouse_down(MouseButton::Left, cx.listener(|chat, _, window, cx| {
@@ -479,7 +492,7 @@ impl Chat {
         let (busy, written) = (self.busy, self.written());
         let stop = busy && !written;
         let label = if stop { "Stop" } else if busy { "Send next" } else { "Send" };
-        let button = self.ink.button("send", label).flex_none().size(px(36.)).rounded_full().flex().items_center().justify_center().tooltip(self.ink.tip(label));
+        let button = self.ink.button("send", label).debug_selector(|| "send".into()).flex_none().size(px(36.)).rounded_full().flex().items_center().justify_center().tooltip(self.ink.tip(label));
         if stop {
             return button.bg(self.ink.text).child(div().size(px(11.)).rounded(px(3.)).bg(self.ink.page)).on_click(cx.listener(|chat, _, _, cx| chat.post(json!({ "type": "stop" }), cx)));
         }
@@ -493,15 +506,16 @@ impl Chat {
         let (faint, text) = (self.ink.faint, self.ink.text);
         let usage = &self.facts.usage;
         let count = |key: &str| usage[key].as_i64();
+        // The share left, in words, and in fewer for a narrow panel.
         let left = usage.is_object().then(|| {
             let (premium, standard) = (count("premiumUsed").unwrap_or(0), count("standardUsed").unwrap_or(0));
             match (count("premiumLimit"), count("standardLimit").unwrap_or(0)) {
-                (None, _) => (1., format!("{} prompts today", premium + standard)),
-                (Some(..0), _) => (1., "Unlimited prompts".to_owned()),
-                (Some(limit), _) if premium < limit => (1. - premium as f32 / limit as f32, format!("{} of {limit} premium prompts left", limit - premium)),
-                (_, ..0) => (1., "Premium used up, standard unlimited".to_owned()),
-                (_, limit) if standard < limit => (1. - standard as f32 / limit as f32, format!("{} standard prompts left", limit - standard)),
-                _ => (0., "No prompts left today".to_owned()),
+                (None, _) => (1., format!("{} prompts today", premium + standard), format!("{} today", premium + standard)),
+                (Some(..0), _) => (1., "Unlimited prompts".to_owned(), "Unlimited".to_owned()),
+                (Some(limit), _) if premium < limit => (1. - premium as f32 / limit as f32, format!("{} of {limit} premium prompts left", limit - premium), format!("{} premium left", limit - premium)),
+                (_, ..0) => (1., "Premium used up, standard unlimited".to_owned(), "Unlimited standard".to_owned()),
+                (_, limit) if standard < limit => (1. - standard as f32 / limit as f32, format!("{} standard prompts left", limit - standard), format!("{} left", limit - standard)),
+                _ => (0., "No prompts left today".to_owned(), "None left".to_owned()),
             }
         });
         let link = |id: &'static str, label: String| self.ink.button(id, label).flex().items_center().gap(px(7.)).min_w_0().px(px(4.)).rounded(px(6.)).whitespace_nowrap().hover(move |style| style.text_color(text));
@@ -522,12 +536,16 @@ impl Chat {
                     .child(icon("folder", 14., faint))
                     .child(div().min_w_0().truncate().child(self.facts.folder.clone())),
             )
-            .children(left.map(|(part, words)| {
+            .children(left.map(|(part, words, few)| {
+                let shown = if self.width.get() < px(460.) { few } else { words.clone() };
                 link("usage", words.clone())
-                    .tooltip(self.ink.tip("Resets at midnight UTC. See plans"))
+                    .debug_selector(|| "usage".into())
+                    .flex_none()
+                    .max_w(relative(0.75))
+                    .tooltip(self.ink.tip(format!("{words}. Resets at midnight UTC. See plans")))
                     .on_click(cx.listener(|chat, _, _, cx| chat.open_page("https://pipilot.dev/pricing", cx)))
                     .child(ring(part, &self.ink))
-                    .child(div().min_w_0().truncate().child(words))
+                    .child(div().min_w_0().truncate().child(shown))
                     .children(usage["plan"].as_str().map(|plan| div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(self.ink.soft).child(plan.to_owned())))
             }))
     }
@@ -825,23 +843,56 @@ impl Chat {
         Some(self.tray().child(row))
     }
 
+    /// The messages that wait for the agent's next step. One can go now, change, move or be taken away.
     fn queue(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let line = self.ink.line;
+        let (line, ember) = (self.ink.line, self.ink.ember);
+        // The agent in the cloud only takes them away.
+        let here = !self.in_cloud();
+        let many = here && self.facts.queued.len() > 1;
         (!self.facts.queued.is_empty()).then(|| {
             self.tray().children(self.facts.queued.iter().enumerate().map(|(index, waiting)| {
-                let id = waiting.id.clone();
+                let words: SharedString = waiting.text.lines().next().unwrap_or_default().to_owned().into();
+                let does = |kind: &'static str| {
+                    let id = waiting.id.clone();
+                    cx.listener(move |chat: &mut Self, _: &gpui::ClickEvent, _, cx| chat.post(json!({ "type": kind, "id": id }), cx))
+                };
+                let button = |name: &'static str, glyph: &str, label: &str| self.ink.round((name, index), glyph, 28., label).debug_selector(move || format!("{name}-{index}"));
+                let moved = MovedMessage { id: waiting.id.clone(), index, words: words.clone(), colors: (self.ink.menu, self.ink.text, self.ink.edge) };
                 div()
+                    .id(("waiting", index))
+                    .debug_selector(move || format!("waiting-{index}"))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .pl(px(13.))
+                    .gap(px(8.))
+                    .pl(px(if many { 8. } else { 13. }))
                     .pr(px(6.))
                     .py(px(4.))
                     .text_color(self.ink.soft)
                     .when(index > 0, |row| row.border_t_1().border_color(line))
-                    .child(icon("clock", 14., self.ink.faint))
-                    .child(div().flex_1().min_w_0().truncate().child(waiting.text.lines().next().unwrap_or_default().to_owned()))
-                    .child(self.ink.round(("unqueue", index), "close", 28., "Remove this message").on_click(cx.listener(move |chat, _, _, cx| chat.post(json!({ "type": "unqueue", "id": id }), cx))))
+                    .when(many, |row| {
+                        row.cursor_grab()
+                            .on_drag(moved, |moved, _, _, cx| cx.new(|_| moved.clone()))
+                            .drag_over::<MovedMessage>(move |row, moved, _, _| if moved.index == index { row } else { row.bg(gpui::Rgba { a: 0.16, ..ember }) })
+                            .on_drop(cx.listener(move |chat, moved: &MovedMessage, _, cx| {
+                                cx.stop_propagation();
+                                if moved.index != index {
+                                    chat.post(json!({ "type": "reorder", "id": moved.id, "to": index }), cx);
+                                }
+                            }))
+                            .child(icon("grip", 14., self.ink.faint))
+                    })
+                    .when(!many, |row| row.child(icon("clock", 14., self.ink.faint)))
+                    .child(div().id(("waiting-words", index)).flex_1().min_w_0().truncate().tooltip(self.ink.tip(if many { "Goes in at the next step. Drag to change the order" } else { "Goes in at the next step" })).child(words))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .when(here, |row| {
+                                row.child(button("send-now", "up", "Send now, and end the current step").on_click(does("sendNow")))
+                                    .child(button("take-back", "edit", "Edit this message").on_click(does("takeBack")))
+                            })
+                            .child(button("unqueue", "close", "Remove this message").on_click(does("unqueue"))),
+                    )
             }))
         })
     }
@@ -1164,6 +1215,22 @@ impl Chat {
         });
         let composer = self.composer(window, cx);
         div().relative().flex_none().w_full().flex().justify_center().children(latest).child(div().w_full().max_w(px(MEASURE)).min_w_0().px(px(14.)).pb(px(8.)).when(any, |dock| dock.child(stack.mb(px(8.)))).child(composer).child(self.foot(cx)))
+    }
+}
+
+/// A waiting message on its way to another place in the line.
+#[derive(Clone)]
+struct MovedMessage {
+    id: Value,
+    index: usize,
+    words: SharedString,
+    colors: (gpui::Rgba, gpui::Rgba, gpui::Rgba),
+}
+
+impl Render for MovedMessage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (background, text, edge) = self.colors;
+        div().max_w(px(280.)).px(px(12.)).py(px(5.)).rounded(px(10.)).bg(background).border_1().border_color(edge).text_color(text).text_size(px(13.)).child(div().truncate().child(self.words.clone()))
     }
 }
 
