@@ -1,9 +1,10 @@
 // The browser tab's rules: which addresses open, and which sites PiPilot may use without the person's word.
 import { afterAll, expect, mock, test } from 'bun:test';
 import { createRequire } from 'node:module';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const root = join(import.meta.dir, '../../..');
 type Message = { type: string; id?: number; text?: string; url?: string; kind?: string; request?: { action: string; url?: string } };
@@ -35,7 +36,7 @@ function panel() {
 }
 const stored = new Map<string, unknown>();
 mock.module('vscode', () => ({ default: {}, Uri: { file: String, joinPath: (...parts: unknown[]) => parts.join('/') }, ViewColumn: { Active: -1 }, window: { createWebviewPanel: panel, visibleTextEditors: [] }, env: {}, workspace: { workspaceFolders: [{ uri: { scheme: 'file', fsPath: project } }], findFiles: async () => [], asRelativePath: String } }));
-const { createBrowser, toUrl, isLocal } = createRequire(import.meta.url)(join(root, 'extensions/builtin/pipilot/browser.js'));
+const { createBrowser, pageOf, toUrl, isLocal } = createRequire(import.meta.url)(join(root, 'extensions/builtin/pipilot/browser.js'));
 const browser = () => createBrowser({ globalState: { get: (key: string, or: unknown) => stored.get(key) ?? or, update: async (key: string, value: unknown) => { stored.set(key, value); } } }, { app: () => undefined, kill() {}, toChat: (what: object) => chat.push(what) });
 
 test('addresses open as people type them, and words are searched for', () => {
@@ -45,6 +46,20 @@ test('addresses open as people type them, and words are searched for', () => {
 	};
 	for (const [typed, url] of Object.entries(cases)) expect(toUrl(typed).href, typed).toBe(url);
 	for (const typed of ['', '  ', 'file:///etc/passwd', 'javascript:alert(1)', 'data:text/html,x', 'command:pipilot.signOut']) expect(() => toUrl(typed), typed).toThrow();
+});
+
+test('a page of the project opens by its file, served on this computer, and nothing outside it does', async () => {
+	const own = join(project, 'My site');
+	mkdirSync(join(own, 'a b'), { recursive: true });
+	for (const file of ['index.html', 'a b/x.html']) writeFileSync(join(own, file), '<h1>hi</h1>');
+	writeFileSync(join(project, 'outside.html'), '');
+	expect(['index.html', './index.html', join(own, 'index.html'), pathToFileURL(join(own, 'a b/x.html')).href, 'a b/x.html?y=1'].map(address => pageOf(own, address))).toEqual(['index.html', 'index.html', 'index.html', 'a%20b/x.html', 'a%20b/x.html']);
+	for (const address of ['../outside.html', join(project, 'outside.html'), 'gone.html', 'https://a.b/index.html', 'index', '']) expect(pageOf(own, address), address).toBeUndefined();
+	const started: string[] = [];
+	const { use } = createBrowser({ globalState: { get: (_: string, or: unknown) => or, update: async () => {} } }, { app: () => undefined, files: async (root: string) => { started.push(root); return { child: { once() {} }, url: 'http://127.0.0.1:9' }; }, kill() {}, toChat() {} });
+	expect(await use(own, { action: 'open', url: 'index.html' })).toEqual({ url: 'http://127.0.0.1:9/index.html', text: 'the page' });
+	await use(own, { action: 'open', url: 'a b/x.html' });
+	expect(started.length).toBe(1);
 });
 
 test('only this computer counts as local', () => {

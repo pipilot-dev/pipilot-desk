@@ -55,7 +55,7 @@ export function previewServer(cwd, { openPreview, useBrowser, mayUse }, tools = 
 			properties: {
 				action: { type: 'string', enum: ['open', 'screen', 'tap', 'type', 'scroll', 'back', 'reload', 'console', 'picture'] },
 				target: { type: 'string', enum: TARGETS },
-				url: { type: 'string', description: 'With "open" on the web target: the address. Left out, the project\'s own app.' },
+				url: { type: 'string', description: 'With "open" on the web target: the address, or an HTML file of the project such as index.html. Left out, the project\'s own app.' },
 				size: { type: 'string', enum: ['desktop', 'tablet', 'phone'], description: 'With "open" on the web target.' },
 				ref: { type: 'string', description: 'The control, such as e12, from the last screen.' },
 				text: { type: 'string' },

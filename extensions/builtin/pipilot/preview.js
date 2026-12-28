@@ -40,8 +40,8 @@ function kill(child) {
 async function start(root, target) {
 	const port = await freePort();
 	let command;
-	if (target === 'web') {
-		const { scripts = {} } = manifest(root);
+	if (target === 'web' || target === 'files') {
+		const { scripts = {} } = target === 'web' ? manifest(root) : {};
 		const script = scripts.dev ? 'dev' : scripts.start ? 'start' : undefined;
 		command = script ? [npm('npm'), ['run', script]] : [process.execPath, [path.join(__dirname, 'static.js'), root, String(port)]];
 	} else {
@@ -56,7 +56,9 @@ async function start(root, target) {
 	}
 	const [file, args] = command;
 	output.appendLine(`> ${file} ${args.join(' ')}`);
-	const child = cp.spawn(file, args, { cwd: root, detached: process.platform !== 'win32', shell: process.platform === 'win32', env: { ...process.env, PORT: String(port), BROWSER: 'none' } });
+	// Windows runs .cmd files through its shell alone, which splits a path at its spaces unless it is quoted.
+	const shell = process.platform === 'win32' && /\.cmd$/i.test(file);
+	const child = cp.spawn(shell && /\s/.test(file) ? `"${file}"` : file, args, { cwd: root, detached: process.platform !== 'win32', shell, windowsHide: true, env: { ...process.env, PORT: String(port), BROWSER: 'none' } });
 	const lines = [];
 	let printed;
 	for (const stream of [child.stdout, child.stderr]) stream.on('data', data => {
@@ -73,7 +75,7 @@ async function start(root, target) {
 		// The first run downloads packages and builds the app.
 		for (let waited = 0; waited < 300; waited++) {
 			if (child.exitCode !== null) throw new Error(`The preview stopped while starting.\n${lines.join('').trim().slice(-800)}`);
-			const url = target === 'web' ? printed ?? (command[0] === process.execPath ? `http://127.0.0.1:${port}` : undefined) : `http://127.0.0.1:${port}`;
+			const url = target === 'web' || target === 'files' ? printed ?? (command[0] === process.execPath ? `http://127.0.0.1:${port}` : undefined) : `http://127.0.0.1:${port}`;
 			if (url && await fetch(url, { signal: AbortSignal.timeout(3000) }).then(r => r.status < 500, () => false)) return url;
 			await new Promise(resolve => setTimeout(resolve, 1000));
 		}
@@ -119,7 +121,7 @@ let browser;
 /** Makes the browser, which starts this project's web app when it has one. `toChat` hands the chat what the person picked. */
 function setUp(context, toChat, siteCode) {
 	const app = root => root && vscode.workspace.isTrusted && targetsFor(root).includes('web') ? start(root, 'web') : undefined;
-	return browser = createBrowser(context, { app, kill, toChat, siteCode });
+	return browser = createBrowser(context, { app, files: root => start(root, 'files'), kill, toChat, siteCode });
 }
 /** The app on a phone: the simulated one for a phone app, a phone-sized page for a web app. */
 async function openPhone(root) {

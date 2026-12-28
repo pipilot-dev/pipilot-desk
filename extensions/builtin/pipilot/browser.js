@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
+const { fileURLToPath } = require('node:url');
 
 const media = vscode.Uri.file(path.join(__dirname, 'media'));
 const pageScript = fs.readFileSync(path.join(__dirname, 'media/page.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '').trim();
@@ -27,6 +28,17 @@ function toUrl(address) {
 	const local = /^(localhost|127\.|\[::1\]|0\.0\.0\.0)/i.test(text);
 	if (!local && (/\s/.test(text) || !/^[^/?#]+\.[^/?#.]|^[^/?#]+:\d/.test(text))) return new URL(`https://duckduckgo.com/?q=${encodeURIComponent(text)}`);
 	return new URL(`${local ? 'http' : 'https'}://${text.replace(/^0\.0\.0\.0/, 'localhost')}`);
+}
+/** The page of the project that `address` names, as `index.html`, a path or a file: address do; undefined for others. */
+function pageOf(root, address) {
+	const text = String(address ?? '').trim();
+	if (!root || !/\.html?([?#]|$)/i.test(text) || /^https?:/i.test(text)) return undefined;
+	try {
+		const file = path.resolve(root, /^file:/i.test(text) ? fileURLToPath(text.replace(/[?#].*$/, '')) : text.replace(/[?#].*$/, ''));
+		const inside = path.relative(fs.realpathSync(root), fs.realpathSync(file));
+		if (!inside || inside.startsWith('..') || path.isAbsolute(inside) || !fs.statSync(file).isFile()) return undefined;
+		return inside.split(path.sep).map(encodeURIComponent).join('/');
+	} catch { return undefined; }
 }
 /** Pages served by this computer: the person's own apps. */
 function isLocal(url) {
@@ -54,11 +66,17 @@ function freeName(folder, name) {
 }
 
 /** `app(root)` starts the project's web app: `{ child, url }`, or undefined when it has none. `toChat({ text, picture })`. */
-function createBrowser(context, { app, kill, toChat, siteCode = async () => undefined }) {
+function createBrowser(context, { app, files = async () => undefined, kill, toChat, siteCode = async () => undefined }) {
 	const tabs = new Set();
 	const allowed = new Set();
 	const { globalState } = context;
 	const library = () => ({ history: globalState.get('browser.history', []), bookmarks: globalState.get('browser.bookmarks', []) });
+	/** The server of the project's own pages, started for the first one and ended with the last tab. */
+	let pages;
+	async function addressOfPage(page) {
+		if (!pages) { const starting = files(folder()), over = () => { if (pages === starting) pages = undefined; }; pages = starting; starting.then(({ child }) => child.once('exit', over), over); }
+		return `${(await pages).url}/${page}`;
+	}
 	const share = () => { const value = library(); for (const tab of tabs) tab.post({ type: 'library', library: value }); };
 	const save = async (name, value) => { await globalState.update(`browser.${name}`, value); share(); };
 	const OURS = ['https://pipilot.dev', 'https://www.pipilot.dev', 'https://app.pipilot.dev'];
@@ -167,13 +185,14 @@ function createBrowser(context, { app, kill, toChat, siteCode = async () => unde
 			tabs.delete(tab);
 			for (const done of waiting.values()) done({ error: 'The browser tab was closed.' });
 			if (last === tab) last = [...tabs].at(-1);
+			if (!tabs.size) { pages?.then(server => kill(server.child), () => {}); pages = undefined; }
 			if (served?.tab === tab) { kill(served.child); served = undefined; }
 			tab.closed = true;
 		});
 		webview.onDidReceiveMessage(message => {
 			switch (message.type) {
 				case 'used': waiting.get(message.id)?.(message.value); break;
-				case 'go': tab.go(message.address); break;
+				case 'go': { const page = vscode.workspace.isTrusted ? pageOf(folder(), message.address) : undefined; if (page) addressOfPage(page).then(tab.go, error => tab.post({ type: 'say', title: 'That page did not open', text: error.message })); else tab.go(message.address); break; }
 				case 'open': { const other = newTab(message.address, false); if (!message.address) other.home(true); break; }
 				case 'outside': if (/^https?:\/\//.test(message.url)) vscode.env.openExternal(vscode.Uri.parse(message.url)); break;
 				case 'visit': tab.url = message.url; panel.title = String(message.title || new URL(message.url).host).slice(0, 60); visit(message); break;
@@ -241,7 +260,8 @@ function createBrowser(context, { app, kill, toChat, siteCode = async () => unde
 		const may = url => isLocal(url) || allowed.has(siteOf(url));
 		if (request.action === 'open' && request.url) {
 			let url;
-			try { url = toUrl(request.url).href; } catch (error) { return { error: error.message }; }
+			const page = pageOf(root, request.url);
+			try { url = page ? await addressOfPage(page) : toUrl(request.url).href; } catch (error) { return { error: error.message }; }
 			if (!may(url)) return { needs: siteOf(url) };
 			request.url = url;
 			if (!last) newTab();
@@ -272,4 +292,4 @@ function createBrowser(context, { app, kill, toChat, siteCode = async () => unde
 		dispose: () => { for (const { panel } of [...tabs]) panel.dispose(); },
 	};
 }
-module.exports = { createBrowser, toUrl, isLocal, siteOf };
+module.exports = { createBrowser, pageOf, toUrl, isLocal, siteOf };

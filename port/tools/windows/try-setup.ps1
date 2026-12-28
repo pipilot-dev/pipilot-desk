@@ -24,6 +24,8 @@ if ($run.ExitCode) { throw 'The installer failed' }
 $app = Join-Path $folder 'pipilot-ide.exe'
 if (-not (Test-Path $app)) { Get-ChildItem $folder | Select-Object Name; throw 'The app is not where it was installed' }
 
+& (Join-Path $folder 'bun.exe') (Join-Path $PSScriptRoot 'try-preview.js') (Join-Path $folder 'resources\app\extensions\pipilot\static.js')
+
 $process = Start-Process $app -PassThru -RedirectStandardError (Join-Path $Out 'stderr.txt') -RedirectStandardOutput (Join-Path $Out 'stdout.txt')
 for ($i = 0; $i -lt 60 -and -not $process.MainWindowHandle; $i++) { Start-Sleep 1; $process.Refresh() }
 if (-not $process.MainWindowHandle) { Save-Screen 'no-window'; throw 'The IDE opened no window' }
@@ -34,7 +36,7 @@ Send-Keys '^+p' 2
 Send-Keys 'PiPilot: Welcome' 2
 Send-Keys '{ENTER}' 5
 Save-Screen 'welcome'
-Send-Keys 'One index.html that says Hello from Windows' 2
+Send-Keys 'One index.html that says Hello from Windows. Then open index.html in the preview.' 2
 Send-Keys '{ENTER}' 2
 Save-Screen 'signed-out'
 # Past the picture, the model, Start building, the name, its place, the other folder and Sign in, to Use Kilo.
