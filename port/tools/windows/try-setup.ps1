@@ -17,7 +17,8 @@ function Save-Screen($name) {
 }
 function Send-Keys($keys, $wait = 1) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep $wait }
 
-$folder = Join-Path $env:TEMP 'PiPilot installed'
+# Where the installer puts it by itself, with a space as in many people's names. TEMP can be a short name (RUNNER~1), which no installation has.
+$folder = Join-Path $env:LOCALAPPDATA 'Programs\PiPilot installed'
 $run = Start-Process $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/MERGETASKS=!runcode', "/DIR=`"$folder`"", "/LOG=`"$(Join-Path (Resolve-Path $Out) 'setup.log')`"" -PassThru -Wait
 "Installer: exit $($run.ExitCode)"
 if ($run.ExitCode) { throw 'The installer failed' }
