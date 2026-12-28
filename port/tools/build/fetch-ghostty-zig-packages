@@ -6,6 +6,8 @@
 # Update the list with the ghostty pin: the URLs and hashes of its build.zig.zon and pkg/*/build.zig.zon.
 set -euo pipefail
 cache=${ZIG_GLOBAL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/zig}
+# Windows keeps it elsewhere, and tar there takes the colon of C:\ for the name of a computer.
+[[ ${OS:-} == Windows_NT ]] && cache=$(cygpath -u "${ZIG_GLOBAL_CACHE_DIR:-$LOCALAPPDATA/zig}")
 mkdir -p "$cache/p"
 while read -r name hash; do
   [[ -f $cache/p/$hash.tar.gz ]] && continue
