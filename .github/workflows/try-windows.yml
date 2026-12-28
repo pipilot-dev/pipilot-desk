@@ -1,14 +1,13 @@
 name: Try on Windows
 
 # Opens a Windows build of an earlier Release run on a real Windows machine, loads websites in its browser tab, maximizes the chat and
-# keeps pictures of the screen. `shell` runs commands as the agent does instead, `tray` closes its window.
+# keeps pictures of the screen. `shell` runs commands as the agent does instead.
 on:
   workflow_dispatch:
     inputs:
       run: { description: Run id of the Release run whose Windows build to try, required: true }
       raise: { description: Also bring the lowest web view to the front, type: boolean, default: false }
       shell: { description: Run commands as the agent does instead, type: boolean, default: false }
-      tray: { description: Close the window and work on from the tray instead, type: boolean, default: false }
       setup: { description: Install it from its installer and build with the free model instead, type: boolean, default: false }
 
 permissions:
@@ -17,7 +16,7 @@ permissions:
 
 jobs:
   browser:
-    if: ${{ !inputs.shell && !inputs.setup && !inputs.tray }}
+    if: ${{ !inputs.shell && !inputs.setup }}
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -58,27 +57,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: shell, path: shell, retention-days: 7 }
-
-  tray:
-    if: ${{ inputs.tray }}
-    runs-on: windows-2025
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The build
-        shell: pwsh
-        env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ inputs.run }}' }
-        run: |
-          gh run download $env:RUN -n win32-x64 -D built
-          Expand-Archive (Get-Item built/*win32-x64*.zip).FullName app
-      - name: Without a window
-        shell: powershell
-        run: |
-          $app = (Get-ChildItem app -Recurse -Filter pipilot-ide.exe | Select-Object -First 1).FullName
-          port\tools\windows\try-tray.ps1 -App $app -Out tray
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with: { name: tray, path: tray, retention-days: 7 }
 
   setup:
     if: ${{ inputs.setup }}
