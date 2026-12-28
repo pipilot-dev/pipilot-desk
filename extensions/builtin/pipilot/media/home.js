@@ -208,7 +208,7 @@
 	}
 	function models() {
 		const { list, chosen, providers } = state.models;
-		const add = () => { failed = ''; say('addProvider', custom); };
+		const add = () => { if (custom.sent) return; failed = ''; say('addProvider', custom); custom.sent = true; };
 		const form = custom && el('div', { class: 'provider open' }, el('div', { class: 'body' },
 			el('div', { class: 'cards', role: 'radiogroup', 'aria-label': 'What the server speaks' }, ...[['openai', 'OpenAI compatible', 'Most servers: /chat/completions'], ['anthropic', 'Anthropic compatible', 'Claude style: /messages']].map(([kind, label, text]) => choice(custom.kind === kind, () => { custom.kind = kind; draw(); }, el('h3', {}, label), el('p', {}, text)))),
 			field('Name', custom.name, value => { custom.name = value; }, { placeholder: 'My server' }),
@@ -261,7 +261,7 @@
 		if (data.type === 'existing') { draft.existing = { path: data.path, name: data.name }; draw(); }
 		if (data.type === 'found') { finding.delete(data.id); if (data.error) problem[data.id] = data.error; else { delete problem[data.id]; found[data.id] = data.models; } if (data.id === opened) draw(); }
 		if (data.type === 'providerAdded') { opened = data.id; finding.add(data.id); custom = undefined; draw(); }
-		if (data.type === 'failed') { failed = data.text; busy = false; draw(); }
+		if (data.type === 'failed') { failed = data.text; busy = false; if (custom) custom.sent = false; draw(); }
 	});
 	say('ready');
 })();

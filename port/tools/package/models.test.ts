@@ -120,3 +120,18 @@ test('a refusal is told in words, and is not sent on to PiPilot', async () => {
 	expect(said.find(({ type }) => type === 'error').text).toBe('Mine asks for a key. Add yours under Models.');
 	expect(pipilot.join('\n')).not.toContain('Write a.txt');
 }, 40_000);
+
+test('any number of servers of either kind, each with its own key and models', async () => {
+	const { models } = make();
+	const ids: string[] = [];
+	for (let n = 0; n < 24; n++) ids.push(await models.addProvider({ name: 'Same name', kind: n % 2 ? 'anthropic' : 'openai', baseUrl: `https://s${n}.example.com/v1`, key: `key-${n}` }));
+	expect(new Set(ids).size).toBe(24);
+	for (const id of ids) for (const model of ['one', 'two']) await models.add({ provider: id, model });
+	expect(models.menu().models).toHaveLength(49);
+	for (const [n, id] of ids.entries()) {
+		await models.choose(`${id}|two`);
+		expect((await models.forAgent()).model).toMatchObject({ kind: n % 2 ? 'anthropic' : 'openai', baseUrl: `https://s${n}.example.com/v1`, model: 'two', key: `key-${n}` });
+	}
+	await models.removeProvider(ids[0]);
+	expect([models.custom.length, await models.key(ids[1])]).toEqual([23, 'key-1']);
+});

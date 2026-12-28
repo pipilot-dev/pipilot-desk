@@ -2,6 +2,8 @@
 // that speaks as OpenAI's or Anthropic's does can be added, and Ollama and LM Studio run on this computer. Keys are in
 // the system's keychain (SecretStorage), never in the settings, and go to their own server only.
 
+const crypto = require('node:crypto');
+
 /** `keyless`: it answers without a key. `free`: a key costs nothing. `note`: what to know before using it. */
 const PROVIDERS = [
 	{ id: 'kilo', name: 'Kilo', kind: 'openai', baseUrl: 'https://api.kilo.ai/api/gateway', keyless: true, start: 'kilo-auto/free', keyUrl: 'https://app.kilo.ai', hint: 'Free without a key, within a limit. Your own key lifts it.', note: 'Free models may keep and train on what you send. Leave out anything confidential.' },
@@ -101,7 +103,7 @@ class Models {
 	async addProvider({ name, kind, baseUrl, key }) {
 		const address = addressOf(baseUrl);
 		const label = String(name ?? '').trim().slice(0, 60) || new URL(address).hostname;
-		const id = `custom-${Date.now().toString(36)}`;
+		const id = `custom-${crypto.randomUUID()}`;
 		await this.globalState.update('models.custom', [...this.custom, { id, name: label, kind: kind === 'anthropic' ? 'anthropic' : 'openai', baseUrl: address, custom: true, hint: address }]);
 		try { await this.setKey(id, key); } catch (error) { await this.removeProvider(id); throw error; }
 		return id;
