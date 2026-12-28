@@ -288,6 +288,33 @@ fn draws_every_kind_of_item(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn chats_in_the_history_are_renamed_and_deleted(cx: &mut TestAppContext) {
+    let (_, chat, sent, cx) = open(cx);
+    let now = now();
+    let row = |id: &str, title: &str, updated: f64| json!({ "id": id, "title": title, "updatedAt": updated });
+    tell(&chat, &[json!({ "type": "sessions", "sessions": [row("a", "Cart", now), row("b", "Login", now - 86_400_000. * 40.)] }), json!({ "type": "showHistory" })], cx);
+    let press = |name: &'static str, cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}")).center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    };
+    let asked = |kind: &str| sent.borrow().iter().filter(|message| message["type"] == kind).cloned().collect::<Vec<_>>();
+    press("rename-chat-0", cx);
+    cx.simulate_input("Checkout");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(asked("renameChat"), [json!({ "type": "renameChat", "id": "a", "title": "Checkout" })]);
+    press("ask-delete-chat-1", cx);
+    assert!(asked("deleteChat").is_empty(), "it asks first");
+    cx.simulate_keystrokes("escape");
+    chat.read_with(cx, |chat, _| assert!(chat.history && chat.asking.is_none(), "Escape only takes the question back"));
+    press("ask-delete-chat-1", cx);
+    press("delete-chat", cx);
+    assert_eq!(asked("deleteChat"), [json!({ "type": "deleteChat", "id": "b" })]);
+    assert!(asked("open").is_empty(), "none of this opens a chat");
+    chat.read_with(cx, |chat, _| assert_eq!(chat.facts.sessions.iter().map(|row| row.title.as_str()).collect::<Vec<_>>(), ["Checkout"]));
+}
+
+#[gpui::test]
 fn another_conversation_replaces_everything(cx: &mut TestAppContext) {
     let (_, chat, _, cx) = open(cx);
     tell(&chat, &[json!({ "type": "user", "text": "Old", "mode": "agent" }), json!({ "type": "busy", "busy": true }), tool("1", "bash", json!({ "command": "ls" }))], cx);

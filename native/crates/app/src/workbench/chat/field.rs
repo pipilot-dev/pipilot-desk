@@ -1,4 +1,4 @@
-//! A text field of the chat: the message box, a question's own answer and the search of earlier chats. The words are an
+//! A text field of the chat: the message box, a question's own answer, the search of earlier chats and a chat's new name. The words are an
 //! ordinary text element, so it grows with them; the caret and the selection are drawn from that element's layout.
 
 use std::cell::{Cell, RefCell};
@@ -20,6 +20,7 @@ pub enum FieldId {
     Message,
     Answer,
     Search,
+    Title,
 }
 
 pub struct Field {
@@ -188,6 +189,7 @@ impl Chat {
             FieldId::Message => &self.message,
             FieldId::Answer => &self.answer,
             FieldId::Search => &self.search,
+            FieldId::Title => &self.title,
         }
     }
 
@@ -196,11 +198,12 @@ impl Chat {
             FieldId::Message => &mut self.message,
             FieldId::Answer => &mut self.answer,
             FieldId::Search => &mut self.search,
+            FieldId::Title => &mut self.title,
         }
     }
 
     pub fn focused_field(&self, window: &Window) -> Option<FieldId> {
-        [FieldId::Message, FieldId::Answer, FieldId::Search].into_iter().find(|id| self.field(*id).focus.is_focused(window))
+        [FieldId::Message, FieldId::Answer, FieldId::Search, FieldId::Title].into_iter().find(|id| self.field(*id).focus.is_focused(window))
     }
 
     /// Runs `edit` on a field; what hangs on its text follows.
@@ -261,6 +264,7 @@ impl Chat {
                 FieldId::Message => "Message PiPilot",
                 FieldId::Answer => "Your answer",
                 FieldId::Search => "Search chats",
+                FieldId::Title => "Name of the chat",
             })
             .aria_value(field.input.value.clone())
             .aria_placeholder(hint)

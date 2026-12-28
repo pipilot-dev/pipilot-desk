@@ -13,7 +13,7 @@ use super::markdown::Text;
 use super::story::{AskKind, Mode, Status};
 use super::thread::MEASURE;
 use super::tools::{base, plural};
-use super::{Act, Chat, Menu, MenuKind, Row, Session, now};
+use super::{Act, Asks, Chat, Menu, MenuKind, Row, Session, now};
 
 fn act(act: impl Fn(&mut Chat, &mut Window, &mut Context<Chat>) + 'static) -> Act {
     Rc::new(act)
@@ -50,6 +50,19 @@ fn ago(time: f64) -> String {
         60..1440 => format!("{}h", (minutes + 30) / 60),
         1440..43_200 => format!("{}d", (minutes + 720) / 1440),
         _ => chrono::DateTime::from_timestamp_millis(time as i64).map(|time| time.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string()).unwrap_or_default(),
+    }
+}
+
+/// The part of the history a chat is in.
+fn day(time: f64) -> &'static str {
+    let today = chrono::Local::now().date_naive();
+    let days = chrono::DateTime::from_timestamp_millis(time as i64).map_or(i64::MAX, |time| (today - time.with_timezone(&chrono::Local).date_naive()).num_days());
+    match days {
+        ..1 => "Today",
+        1 => "Yesterday",
+        2..7 => "This week",
+        7..30 => "This month",
+        _ => "Older",
     }
 }
 
@@ -838,6 +851,58 @@ impl Chat {
             .on_click(cx.listener(move |chat, _, _, cx| chat.open_session(id.clone(), cx)))
     }
 
+    /// A chat in the history: it opens, gets another name, or is deleted once the person says so again.
+    fn history_row(&self, index: usize, session: &Session, window: &Window, cx: &mut Context<Self>) -> Div {
+        let row = div().flex().items_center().gap(px(2.)).mx(px(-12.)).pl(px(12.)).pr(px(6.)).min_h(px(42.)).rounded(px(10.));
+        let asks = self.asking.as_ref().filter(|(id, _)| *id == session.id).map(|(_, asks)| *asks);
+        let keep = |cx: &mut Context<Self>| self.ink.quiet(("keep-chat", index), "Cancel").px(px(12.)).py(px(4.)).child("Cancel").on_click(cx.listener(|chat, _, _, cx| chat.stop_asking(cx)));
+        match asks {
+            Some(Asks::Name) => {
+                let field = self.draw_field(FieldId::Title, "Name of the chat".into(), 60., window, cx);
+                let save = self.ink.primary(("save-name", index), "Save").px(px(12.)).py(px(4.)).child("Save").on_click(cx.listener(|chat, _, _, cx| chat.rename_chat(cx)));
+                row.py(px(4.)).gap(px(8.)).child(self.input_box(self.title.focus.is_focused(window)).flex_1().py(px(4.)).child(field)).child(save).child(keep(cx))
+            }
+            Some(Asks::Delete) => {
+                let id = session.id.clone();
+                let question = if session.open { "Delete the open chat for good?" } else { "Delete this chat for good?" };
+                let delete = self.ink.button(("delete-chat", index), "Delete").debug_selector(|| "delete-chat".into()).px(px(12.)).py(px(4.)).rounded(px(10.)).bg(self.ink.bad).text_color(self.ink.page).font_weight(FontWeight::SEMIBOLD).hover(|style| style.opacity(0.9)).child("Delete").on_click(cx.listener(move |chat, _, _, cx| chat.delete_chat(&id, cx)));
+                row.py(px(4.))
+                    .gap(px(8.))
+                    .bg(self.ink.raise)
+                    .child(div().flex_1().min_w_0().flex().flex_col().line_height(px(20.)).child(div().truncate().child(session.title.clone())).child(div().truncate().text_size(px(13.)).text_color(self.ink.bad).child(question)))
+                    .child(delete)
+                    .child(keep(cx))
+            }
+            None => {
+                let (raise, text, id) = (self.ink.raise, self.ink.text, session.id.clone());
+                let act = |name: &'static str, glyph: &str, label: &str, asks: Asks| {
+                    let session = session.clone();
+                    self.ink.round((name, index), glyph, 28., label).debug_selector(move || format!("{name}-{index}")).on_click(cx.listener(move |chat, _, window, cx| chat.ask_about(&session, asks, window, cx)))
+                };
+                let when = if session.open { div().text_color(self.ink.ember).child("Open now") } else { div().text_color(self.ink.faint).child(ago(session.updated)) };
+                row.text_color(self.ink.soft)
+                    .hover(move |style| style.bg(raise).text_color(text))
+                    .child(
+                        self.ink
+                            .button(("history", index), session.title.clone())
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(14.))
+                            .py(px(7.))
+                            .pr(px(8.))
+                            .rounded(px(8.))
+                            .child(div().flex_1().min_w_0().truncate().child(session.title.clone()))
+                            .child(when.flex_none().text_size(px(13.)))
+                            .on_click(cx.listener(move |chat, _, _, cx| chat.open_session(id.clone(), cx))),
+                    )
+                    .child(act("rename-chat", "edit", "Rename", Asks::Name))
+                    .child(act("ask-delete-chat", "trash", "Delete", Asks::Delete))
+            }
+        }
+    }
+
     /// Room for the start screen in the middle: an editor tab, or a side bar as wide as one, as when it is maximized.
     fn roomy(&self) -> bool {
         self.tab || self.width.get() >= px(760.)
@@ -946,7 +1011,11 @@ impl Chat {
         let found = self.found_sessions();
         let mut rows = div().flex().flex_col().px(px(12.));
         for (index, session) in found.iter().enumerate() {
-            rows = rows.child(self.session_row(index + 1000, session, cx));
+            let part = day(session.updated);
+            if index == 0 || day(found[index - 1].updated) != part {
+                rows = rows.child(div().mt(px(if index == 0 { 0. } else { 14. })).mb(px(2.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(self.ink.faint).child(part));
+            }
+            rows = rows.child(self.history_row(index, session, window, cx));
         }
         let none = found.is_empty().then(|| if self.facts.sessions.is_empty() { "Your chats will be kept here." } else { "No chat has this in its title." });
         let field = self.draw_field(FieldId::Search, "Search chats".into(), 60., window, cx);

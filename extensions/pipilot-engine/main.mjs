@@ -2,6 +2,7 @@
 // It is the CLI's own agent loop, sign-in and plan, so the IDE holds no provider key and no second account system.
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { login } from '@pipilot/cli/dist/auth.js';
@@ -10,7 +11,7 @@ import { currentSession, NotSignedIn } from '@pipilot/cli/dist/session.js';
 import { FileSessionStore, newSessionId } from '@pipilot/cli/dist/sessions.js';
 import { clear } from '@pipilot/cli/dist/store.js';
 import { PiPilotAgent } from '@pipilot/cli/dist/ui/PiPilotAgent.js';
-import { createOpenAIClient } from 'anyclaude-sdk';
+import { createOpenAIClient, LocalSandbox } from 'anyclaude-sdk';
 import { MessageQueue } from 'anyclaude-sdk/queue';
 import { loadSkillsFromFs } from 'anyclaude-sdk/skills';
 import { usage } from './plan.mjs';
@@ -18,6 +19,7 @@ import { LOCKED_SETTING, ideTools } from './ide-tool.mjs';
 import { previewServer } from './preview-tool.mjs';
 import { computerTool } from './computer-tool.mjs';
 import { FreeModel } from './free-model.mjs';
+import { windowsShell } from './shell.mjs';
 import { ADDENDUM as CLOUD_ADDENDUM, carryOn, saved, savedLength, useRunToken } from './cloud-run.mjs';
 
 const cwd = process.argv[2];
@@ -91,7 +93,8 @@ The person sees the files and your edits in the editor beside this chat. These r
 - When the person wants the IDE itself changed (a theme, setting, shortcut, extension or a new feature), do it with mcp__ide__change instead of explaining how.
 - A word like @src/app.ts in a message names a file or folder of the project: read it before you answer.
 - For work of several steps, keep a todo list with todo_write: the person watches it.
-- After you change an app that has a preview, open it and use it like a person would before you say the change works.`;
+- After you change an app that has a preview, open it and use it like a person would before you say the change works.
+- A check counts only if it ran. When a command cannot run or fails, find out why and try another way. If it still does not run, say that first in your report, leave its todo open, and do not call the work complete.${process.platform === 'win32' ? '\n- This computer runs Windows and your commands run in cmd.exe, unless a result says otherwise. Quote paths with double quotes.' : ''}`;
 
 const COMPUTER_ON = `
 - mcp__ide__computer sees the screen and uses the mouse and keyboard in other apps. The person turned it on for you: use it only for what they asked.`;
@@ -128,6 +131,11 @@ async function loadSkills() {
 	const found = [...await loadSkillsFromFs(disk, '.pipilot/skills'), ...await loadSkillsFromFs(disk, '.claude/skills')];
 	skills = found.filter((skill, index) => found.findIndex(other => other.name === skill.name) === index);
 	send({ type: 'skills', skills: skills.map(({ name, description }) => ({ name, description })) });
+}
+
+if (process.platform === 'win32') {
+	const run = windowsShell({ log: text => process.stderr.write(`${text}\n`) });
+	LocalSandbox.prototype.exec = function (command, timeoutMs, env) { return run(command, { cwd: this.cwd, env: { ...process.env, ...this.opts.env, ...env }, timeoutMs }); };
 }
 
 const store = new FileSessionStore();
@@ -460,7 +468,28 @@ const handlers = {
 		if (!running) refreshTools();
 	},
 	newChat: () => { handlers.stop(); agent = undefined; free = undefined; sessionId = undefined; allowed.clear(); allowedApps.clear(); },
-	sessions: async () => send({ type: 'sessions', sessions: (await store.list()).filter(row => row.cwd === cwd).slice(0, 30).map(({ sessionId: id, title, updatedAt }) => ({ id, title: titleOf(title), updatedAt })) }),
+	sessions: async () => send({ type: 'sessions', sessions: (await store.list()).filter(row => row.cwd === cwd).slice(0, 500).map(({ sessionId: id, title, updatedAt }) => ({ id, title: titleOf(title), updatedAt, open: id === sessionId || undefined })) }),
+	/** Deletes a saved chat of this project for good. The open one ends first and leaves a new chat. */
+	deleteChat: async ({ id }) => {
+		if ((await store.get(id))?.cwd !== cwd) return;
+		if (id === sessionId) {
+			handlers.newChat();
+			send({ type: 'history', events: [] });
+			// Its work saves once more as it stops.
+			for (let tries = 0; running && tries < 250; tries++) await new Promise(resolve => setTimeout(resolve, 20));
+		}
+		await store.remove(id);
+		await handlers.sessions();
+	},
+	renameChat: async ({ id, title }) => {
+		const name = String(title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+		const row = name && await store.get(id);
+		if (!row || row.cwd !== cwd) return;
+		// As the store saves, which keeps the title a chat has. The time stays: a new name is not new work.
+		await fs.writeFile(path.join(os.homedir(), '.pipilot/sessions', `${id.replace(/[^A-Za-z0-9_-]/g, '')}.json`), JSON.stringify({ ...row, title: name }), { mode: 0o600 });
+		if (id === sessionId) send({ type: 'title', title: name });
+		await handlers.sessions();
+	},
 	open: async ({ id }) => {
 		handlers.newChat();
 		const row = await store.get(id);

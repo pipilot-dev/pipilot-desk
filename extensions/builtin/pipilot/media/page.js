@@ -240,6 +240,12 @@
 			if (text) { actions.type({ ref: refOf(box), text: first ? text + (/^\[PiPilot/.test(box.value) ? '' : box.value ?? '') : (box.value ?? '') + text }); box.scrollTop = box.scrollHeight; }
 			return { done: true, sent: !!sendBox() };
 		},
+		/** Whether a message went out: the page shows it, or answers. `boxed` says there is text in the message box. */
+		went({ text, before = 0 }) {
+			const box = [...document.querySelectorAll('textarea,[contenteditable=""],[contenteditable=true]')].find(node => !node.disabled && visible(node));
+			const mine = document.querySelectorAll(MINE).length;
+			return { mine, boxed: !!(box?.value ?? box?.textContent ?? '').trim(), went: mine > before || actions.look().writing || clean(document.body.innerText).includes(clean(text).slice(0, 60)) };
+		},
 		/** Sends what is in the message box: its own button when there is one, Enter otherwise. `done` says the text went out. */
 		send() {
 			const box = [...document.querySelectorAll('textarea,[contenteditable=""],[contenteditable=true]')].find(node => !node.disabled && visible(node) && clean(node.value ?? node.textContent));

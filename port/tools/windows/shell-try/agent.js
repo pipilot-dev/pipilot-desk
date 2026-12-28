@@ -26,5 +26,17 @@ const COMMANDS = ['echo hi', 'cd', 'node -v', 'npm --version', 'npm run typechec
 	}
 	for (const [name, options] of Object.entries({ 'console shown': { windowsHide: false }, 'no input': { stdio: ['ignore', 'pipe', 'pipe'] }, 'detached': { detached: true } })) for (const line of ['echo hi', 'npm --version']) await add(`${name}: ${line}`, cmd(line, options));
 	for (const line of ['echo hi', 'npm --version']) await add(`powershell: ${line}`, spawnIt('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', line]));
+	const { windowsShell } = await import(require('node:url').pathToFileURL(path.join(__dirname, '../../../../extensions/pipilot-engine/shell.mjs')).href);
+	const dead = { name: 'a dead shell', file: () => process.execPath, args: () => ['-e', 'process.exit(255)'], options: {} };
+	result.log = [];
+	const log = text => { result.log.push(text); };
+	const { WAYS } = await import(require('node:url').pathToFileURL(path.join(__dirname, '../../../../extensions/pipilot-engine/shell.mjs')).href);
+	const where = { cwd: root, env: { ...process.env } };
+	const asked = async (name, run, line, more) => { const at = Date.now(); const { output, exitCode } = await run(line, { ...where, ...more }); await add(`${name}: ${line}`, { code: exitCode, ms: Date.now() - at, output: output.slice(0, 600) }); };
+	const own = windowsShell({ log });
+	for (const line of [...COMMANDS, 'exit 255', 'echo a > made.txt\ntype made.txt\ndel made.txt', 'set A=1\nnode -p "process.env.A + 2"']) await asked('own', own, line);
+	await asked('own', own, 'ping -n 30 127.0.0.1', { timeoutMs: 2000 });
+	for (const [index, way] of WAYS.entries()) if (index) { const run = windowsShell({ ways: [dead, way], log }); for (const line of ['npm run typecheck', 'node -e "console.log(1 + 1)"', 'node -e "process.exit(3)"', 'echo one\necho two']) await asked(way.name, run, line); }
+	await asked('none', windowsShell({ ways: [dead], log }), 'echo hi');
 	result.done = true; save();
 })();

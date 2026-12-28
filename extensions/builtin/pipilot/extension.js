@@ -17,7 +17,7 @@ const Computer = require('./computer.js');
 const Cloud = require('./cloud.js');
 
 /** What the agent on this computer says about the conversation it works on. */
-const LOCAL = new Set(['user', 'text', 'tool', 'toolResult', 'permission', 'question', 'error', 'notice', 'busy', 'queued', 'unqueued', 'delivered', 'returned', 'history']);
+const LOCAL = new Set(['user', 'text', 'tool', 'toolResult', 'permission', 'question', 'error', 'notice', 'busy', 'queued', 'unqueued', 'delivered', 'returned', 'history', 'title']);
 
 exports.activate = context => {
 	const output = vscode.window.createOutputChannel('PiPilot');
@@ -353,7 +353,7 @@ exports.activate = context => {
 			case 'cloudBack': await cloud.bringBack(); break;
 			case 'cloudOpen': if (cloud.run) await cloud.open(cloud.run); break;
 			case 'cloudDelete': await cloud.remove(); break;
-			case 'account': case 'stop': case 'unqueue': case 'tier': case 'sessions': case 'open': case 'signIn': send(message); break;
+			case 'account': case 'stop': case 'unqueue': case 'tier': case 'sessions': case 'open': case 'deleteChat': case 'renameChat': case 'signIn': send(message); break;
 		}
 	}
 

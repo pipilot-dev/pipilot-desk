@@ -1,6 +1,6 @@
 // A sign-in is renewed the way the sign-in server asks for, and one that ended is said in the chat.
 import { afterAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -77,4 +77,37 @@ test('the website gets a code for the person signed in here, and none when it is
 	expect(said.at(-1)).toEqual({ type: 'siteCode', id: 'x' });
 	const given = await start(saved, server, { type: 'siteCode', id: 'y' }, 'siteCode', request => request.headers.get('authorization') === `Bearer ${tokenOf(saved)}` && request.method === 'POST' ? Response.json({ code: 'once' }) : undefined);
 	expect(given.said.at(-1)).toEqual({ type: 'siteCode', id: 'y', code: 'once' });
+});
+
+test('a chat of this project is renamed and deleted, and no other', async () => {
+	const claims = { client_id: APP };
+	const chat = (home: string, id: string) => join(home, '.pipilot/sessions', `${id}.json`);
+	const talk = async (messages: object[], until: (said: any[]) => boolean) => {
+		const home = mkdtempSync(join(base, 'chats-'));
+		mkdirSync(join(home, '.pipilot/sessions'), { recursive: true });
+		for (const [id, cwd] of [['a', home], ['b', home], ['other', '/elsewhere']]) writeFileSync(chat(home, id), JSON.stringify({ sessionId: id, title: `Chat ${id}`, createdAt: 1, updatedAt: id === 'a' ? 2 : 1, cwd, transcript: [{ role: 'user', content: 'Hello' }] }));
+		const child = Bun.spawn([process.execPath, engine, home], { cwd: home, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore', env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, PIPILOT_API_ROOT: 'http://127.0.0.1:9', PIPILOT_SUPABASE_URL: 'http://127.0.0.1:9', PIPILOT_LLM_BASE: 'http://127.0.0.1:9' } });
+		for (const message of messages) child.stdin.write(`${JSON.stringify(message)}\n`);
+		child.stdin.flush();
+		const said: any[] = [];
+		let rest = '';
+		const decoder = new TextDecoder();
+		read: for await (const part of child.stdout) {
+			const lines = (rest + decoder.decode(part)).split('\n');
+			rest = lines.pop()!;
+			for (const line of lines) { said.push(JSON.parse(line)); if (until(said)) break read; }
+		}
+		child.kill();
+		return { home, said };
+	};
+	const lists = (said: any[]) => said.filter(({ type }) => type === 'sessions').map(({ sessions }) => sessions);
+	const { home, said } = await talk([{ type: 'renameChat', id: 'a', title: '  Cart\n page ' }], said => lists(said).length === 1);
+	expect(lists(said)[0].map(({ title, updatedAt }: any) => [title, updatedAt])).toEqual([['Cart page', 2], ['Chat b', 1]]);
+	expect(JSON.parse(readFileSync(chat(home, 'a'), 'utf8')).transcript.length).toBe(1);
+	const gone = await talk([{ type: 'deleteChat', id: 'other' }, { type: 'renameChat', id: 'other', title: 'Mine' }, { type: 'deleteChat', id: 'b' }], said => lists(said).length === 1);
+	expect(lists(gone.said)[0].map(({ id }: any) => id)).toEqual(['a']);
+	expect(existsSync(chat(gone.home, 'b'))).toBe(false);
+	expect(JSON.parse(readFileSync(chat(gone.home, 'other'), 'utf8')).title).toBe('Chat other');
+	const open = await talk([{ type: 'open', id: 'a' }], said => said.some(({ type }) => type === 'history'));
+	expect(open.said.find(({ type }) => type === 'history').title).toBe('Chat a');
 });

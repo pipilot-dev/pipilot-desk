@@ -174,7 +174,7 @@
 		].filter(Boolean);
 		tray.replaceChildren(el('span', { class: 'label' }, file ? 'Downloaded' : 'Send to PiPilot'), el('div', { class: 'things' }, ...things, (!things.length || auto) && el('small', {}, returns ? `${returns === 'write' ? 'Write your request at the end of the message there; it sends by itself.' : 'Your message is ready there and goes by itself.'} ${auto ? 'The answer comes back by itself.' : 'The answer comes back from here.'}` : 'Answers and pictures from this chat show here. You can also select any text.')), el('span', { role: 'status' }, said), tool('close', 'Hide this bar', () => { if (file) file = undefined; else offering = false; drawTray(); }));
 	}
-	function tell(text) { said = text; clearTimeout(saidUntil); saidUntil = setTimeout(() => { said = undefined; drawTray(); }, 4000); drawTray(); }
+	function tell(text, time = 4000) { said = text; clearTimeout(saidUntil); saidUntil = setTimeout(() => { said = undefined; drawTray(); }, time); drawTray(); }
 	async function look() {
 		if (looking || !trayShown() || mode !== 'page' || document.hidden) return;
 		looking = true;
@@ -227,9 +227,23 @@
 		for (let tries = 0; tries < 10 && !done; tries++) { done = (await inPage({ action: 'attach', files: files.map(({ name, type }) => ({ name, type })) }))?.value?.done; if (!done) await new Promise(resolve => setTimeout(resolve, 400)); }
 		tell(done ? `Attached ${files.map(({ name }) => name).join(', ')}` : 'The page did not take your files. Attach them there yourself.');
 	}
+	/** A message that left the box without the page showing it is lost: it goes back in the box, for the person to send. */
+	let rounds = 0;
+	async function notLost(text, before, round) {
+		let sight;
+		for (let looks = 0; looks < 20; looks++) {
+			await new Promise(resolve => setTimeout(resolve, 400));
+			if (round !== rounds || !FREE.test(state.url)) return;
+			sight = (await inPage({ action: 'went', text, before }))?.value ?? sight;
+			if (sight?.went) return;
+		}
+		if (!sight) return;
+		if (!sight.boxed) await inPage({ action: 'fill', text, first: true });
+		tell('Duck.ai did not take your message. It is in the box there: check it and press Ask.', 60_000);
+	}
 	async function useFree({ kind, text, back, fresh, files = [], auto: waits }) {
 		const names = { image: ['new image', 'create image'], voice: ['new voice chat', 'voice chat'] }[kind];
-		const until = Date.now() + 20_000;
+		const until = Date.now() + 20_000, round = ++rounds;
 		for (; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 400))) {
 			if (mode !== 'page' || !FREE.test(state.url)) continue;
 			if (fresh) { if (!(await inPage({ action: 'press', names: ['new chat'] }))?.value?.done) continue; fresh = false; await new Promise(resolve => setTimeout(resolve, 800)); }
@@ -240,9 +254,11 @@
 				// Each round sends itself: after the files, so a picture goes with its message. It keeps trying until the
 				// text actually leaves the box; if it never does, say so instead of leaving the person to find it out.
 				if (!names && text) {
+					const before = (await inPage({ action: 'went', text }))?.value?.mine;
 					let sent;
 					for (let tries = 0; tries < 25 && !sent; tries++) { sent = (await inPage({ action: 'send' }))?.value?.done; if (!sent) await new Promise(resolve => setTimeout(resolve, 300)); }
 					if (!sent) tell('It would not send by itself. Press send there.');
+					notLost(text, before, round);
 				}
 				return;
 			}

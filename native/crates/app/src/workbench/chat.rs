@@ -73,6 +73,15 @@ struct Session {
     id: Value,
     title: String,
     updated: f64,
+    /// The one the chat shows now.
+    open: bool,
+}
+
+/// What a row of the history asks instead of showing its chat.
+#[derive(Clone, Copy, PartialEq)]
+enum Asks {
+    Name,
+    Delete,
 }
 
 #[derive(Clone, Default)]
@@ -137,6 +146,7 @@ pub(super) struct Chat {
     message: Field,
     answer: Field,
     search: Field,
+    title: Field,
     mode: Mode,
     pictures: Vec<Picture>,
     /// Other files that go along: PDFs, documents, code.
@@ -149,6 +159,8 @@ pub(super) struct Chat {
     /// The menu that the press under way closed: the same press on its button does not open it again.
     just_closed: Option<MenuKind>,
     history: bool,
+    /// The chat in the history that is being renamed or deleted.
+    asking: Option<(Value, Asks)>,
     todos_open: bool,
     changes_open: bool,
     busy: bool,
@@ -201,6 +213,7 @@ impl Chat {
             message: Field::new(cx),
             answer: Field::new(cx),
             search: Field::new(cx),
+            title: Field::new(cx),
             mode: Mode::Agent,
             pictures: Vec::new(),
             files: Vec::new(),
@@ -209,6 +222,7 @@ impl Chat {
             menu: None,
             just_closed: None,
             history: false,
+            asking: None,
             todos_open: false,
             changes_open: false,
             busy: false,
@@ -285,7 +299,7 @@ impl Chat {
             "signInUrl" => self.facts.sign_in_url = message["url"].as_str().map(str::to_owned),
             "usage" => self.facts.usage = message["usage"].clone(),
             "skills" => self.facts.skills = list_of(&message["skills"]).map(|skill| (text(&skill["name"]), text(&skill["description"]))).collect(),
-            "sessions" => self.facts.sessions = list_of(&message["sessions"]).map(|row| Session { id: row["id"].clone(), title: text(&row["title"]), updated: row["updatedAt"].as_f64().unwrap_or_default() }).collect(),
+            "sessions" => self.facts.sessions = list_of(&message["sessions"]).map(|row| Session { id: row["id"].clone(), title: text(&row["title"]), updated: row["updatedAt"].as_f64().unwrap_or_default(), open: row["open"] == true }).collect(),
             "cloud" => {
                 self.facts.cloud = message["allowed"] == true;
                 self.facts.run = message["run"].is_object().then(|| {
@@ -546,6 +560,7 @@ impl Chat {
 
     fn show_history(&mut self, cx: &mut Context<Self>) {
         self.history = true;
+        self.asking = None;
         self.menu = None;
         self.search.clear();
         self.focus_soon = true;
@@ -558,13 +573,47 @@ impl Chat {
         cx.notify();
     }
 
-    /// Escape: the menu goes first, then the history.
+    fn ask_about(&mut self, session: &Session, asks: Asks, window: &mut Window, cx: &mut Context<Self>) {
+        self.asking = Some((session.id.clone(), asks));
+        if asks == Asks::Name {
+            self.title.set(session.title.clone());
+            self.title.input.select_all();
+            window.focus(&self.title.focus.clone(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Goes back to the list, from a name or a question about a chat.
+    fn stop_asking(&mut self, cx: &mut Context<Self>) {
+        self.asking = None;
+        self.focus_soon = true;
+        cx.notify();
+    }
+
+    fn rename_chat(&mut self, cx: &mut Context<Self>) {
+        let Some((id, Asks::Name)) = self.asking.clone() else { return };
+        let title = self.title.input.value.trim().to_owned();
+        if !title.is_empty() {
+            // Shown at once; the engine's list follows.
+            self.facts.sessions.iter_mut().filter(|row| row.id == id).for_each(|row| row.title = title.clone());
+            self.post(json!({ "type": "renameChat", "id": id, "title": title }), cx);
+        }
+        self.stop_asking(cx);
+    }
+
+    fn delete_chat(&mut self, id: &Value, cx: &mut Context<Self>) {
+        self.facts.sessions.retain(|row| row.id != *id);
+        self.post(json!({ "type": "deleteChat", "id": id }), cx);
+        self.stop_asking(cx);
+    }
+
+    /// Escape: the menu goes first, then a name or question in the history, then the history.
     fn key(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
         if key.key != "escape" || (self.menu.is_none() && !self.history) {
             return false;
         }
         if self.menu.take().is_none() {
-            self.close_history(cx);
+            if self.asking.is_some() { self.stop_asking(cx) } else { self.close_history(cx) }
         }
         cx.notify();
         true
@@ -611,6 +660,7 @@ impl Chat {
                         }
                     }
                     FieldId::Answer => self.finish_question(cx),
+                    FieldId::Title => self.rename_chat(cx),
                     FieldId::Search => {
                         if let Some(row) = self.found_sessions().first() {
                             self.open_session(row.id.clone(), cx);
