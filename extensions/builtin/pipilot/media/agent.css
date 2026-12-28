@@ -1,0 +1,31 @@
+/* The Agent page: what the always-on agent does and when. Sits on home.css. */
+body{color-scheme:dark}body.vscode-light,body.vscode-high-contrast-light{color-scheme:light}
+main{max-width:860px;display:grid;gap:38px;align-content:start}
+.head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:14px 20px}.head>div{flex:1 1 320px;display:grid;gap:8px}.head p{font-size:16px}
+.head h1{font-size:clamp(26px,3.6vw,38px)}
+.head p b{color:var(--ember);font-weight:600}
+.box textarea{min-height:76px}
+.title{display:flex;align-items:center;gap:10px;margin-bottom:8px}.title h2{font-size:20px;flex:1}
+.rows{border-top:1px solid var(--line)}
+.routine{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:13px 4px;border-bottom:1px solid var(--line)}
+.routine .what{min-width:0;padding:0}.routine .what b,.run b{font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.routine .what span,.run span{color:var(--quiet);font-size:14px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.routine.off .what b{color:var(--quiet)}
+.switch{width:38px;height:22px;border-radius:22px;border:1px solid var(--edge);background:var(--sink);padding:2px;flex:none}.switch::after{content:"";display:block;width:16px;height:16px;border-radius:50%;background:var(--quiet);transition:transform .15s}
+.switch[aria-checked=true]{background:var(--ember);border-color:var(--ember)}.switch[aria-checked=true]::after{background:var(--on-ember);transform:translateX(16px)}
+.ends{display:flex;gap:2px}.ends .bare{padding:0 8px}
+.run{display:grid;grid-template-columns:10px minmax(0,1fr) auto auto;gap:14px;align-items:center;width:100%;padding:11px 4px;border-bottom:1px solid var(--line)}button.run:hover{background:var(--raise)}
+.run i{width:8px;height:8px;padding:0;border:0;border-radius:50%;background:var(--quiet)}.run .done{background:var(--vscode-charts-green,#4a9e5c)}.run .failed{background:var(--vscode-errorForeground)}.run .working,.run .waiting{background:var(--ember)}.run .working{animation:beat 1.2s infinite alternate}
+@keyframes beat{to{opacity:.35}}
+.run small{font-size:13px;color:var(--quiet);white-space:nowrap}.run .waits{color:var(--ember);font-weight:600}
+.form{display:grid;gap:18px;padding:20px;border:1px solid var(--edge);border-radius:18px;background:var(--raise)}
+.form textarea,.field select{border:1px solid var(--edge);border-radius:11px;background:var(--sink);color:var(--text);font-size:15px;padding:0 12px}.form textarea{width:100%;min-height:130px;padding:10px 12px;resize:vertical;line-height:1.5}
+.field select{appearance:none;-webkit-appearance:none;height:40px;width:100%;padding-right:34px;background-image:linear-gradient(45deg,transparent 50%,var(--quiet) 50%),linear-gradient(-45deg,transparent 50%,var(--quiet) 50%);background-size:6px 6px;background-position:calc(100% - 20px) 17px,calc(100% - 14px) 17px;background-repeat:no-repeat}.field option{background:var(--page);color:var(--text)}.form .row{align-items:flex-end}.field input[type=time],.field input[type=number],.field input[type=datetime-local]{min-width:0}
+.form textarea:focus,.field select:focus{outline:none;border-color:var(--ember)}
+.field.small{flex:0 1 150px}
+.days{display:flex;flex-wrap:wrap;gap:6px}.days button{min-width:44px;height:36px;padding:0 9px;border-radius:10px;border:1px solid var(--edge);text-align:center}.days [aria-pressed=true]{background:var(--ember);border-color:var(--ember);color:var(--on-ember);font-weight:600}
+.note{font-size:14px}
+.form label.check{align-items:flex-start;color:var(--text)}.form label.check input{margin-top:4px;flex:none}.form label.check small{display:block;color:var(--quiet);font-size:14px}
+.setting{display:flex;align-items:center;gap:16px;padding:13px 4px;border-bottom:1px solid var(--line)}.setting>div{flex:1;min-width:0}.setting b{font-weight:600}.setting p{font-size:14px}
+.none{padding:16px 4px;color:var(--quiet)}
+@media (max-width:560px){.routine{grid-template-columns:auto minmax(0,1fr)}.routine .ends{grid-column:2}.run{grid-template-columns:10px minmax(0,1fr) auto}.run small:first-of-type{display:none}.form{padding:14px}}

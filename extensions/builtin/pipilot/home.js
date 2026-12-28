@@ -7,13 +7,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
+const { closeSleeping } = require('./tabs.js');
 
 const media = vscode.Uri.file(path.join(__dirname, 'media'));
 const news = JSON.parse(fs.readFileSync(path.join(__dirname, 'media/news.json'), 'utf8'));
 const VIEWS = ['home', 'setup', 'tour', 'news', 'models'];
 const THEMES = ['PiPilot Dark', 'PiPilot Light', 'Default High Contrast'];
 /** What the page may run. */
-const COMMANDS = new Set(['workbench.action.files.openFolder', 'git.clone', 'workbench.action.showCommands', 'workbench.action.selectTheme', 'workbench.action.openSettings', 'workbench.action.openGlobalKeybindings', 'pipilot.chat.focus', 'pipilot.history', 'pipilot.browser', 'pipilot.freeAi', 'pipilot.phone', 'pipilot.preview', 'pipilot.terminal', 'pipilot.home', 'pipilot.models', 'pipilot.cloudRuns.focus']);
+const COMMANDS = new Set(['workbench.action.files.openFolder', 'git.clone', 'workbench.action.showCommands', 'workbench.action.selectTheme', 'workbench.action.openSettings', 'workbench.action.openGlobalKeybindings', 'pipilot.chat.focus', 'pipilot.history', 'pipilot.browser', 'pipilot.freeAi', 'pipilot.phone', 'pipilot.preview', 'pipilot.terminal', 'pipilot.home', 'pipilot.models', 'pipilot.agent.page', 'pipilot.cloudRuns.focus']);
 const EDITORS = { 'VS Code': 'Code', Cursor: 'Cursor', Windsurf: 'Windsurf', VSCodium: 'VSCodium' };
 /** Settings worth bringing along from another editor: how the text looks and is written. */
 const TAKEN = /^(editor\.(fontFamily|fontSize|fontLigatures|fontWeight|lineHeight|letterSpacing|tabSize|insertSpaces|detectIndentation|wordWrap|wordWrapColumn|formatOnSave|formatOnPaste|formatOnType|lineNumbers|cursorStyle|cursorBlinking|cursorSmoothCaretAnimation|renderWhitespace|rulers|minimap\.enabled|stickyScroll\.enabled|bracketPairColorization\.enabled|guides\..+|linkedEditing|multiCursorModifier|mouseWheelZoom)|files\.(autoSave|autoSaveDelay|trimTrailingWhitespace|insertFinalNewline|eol)|terminal\.integrated\.(fontFamily|fontSize|cursorStyle|cursorBlinking)|git\.(autofetch|confirmSync|enableSmartCommit))$/;
@@ -51,7 +52,7 @@ function editorsHere(base = process.platform === 'win32' ? process.env.APPDATA :
  * `root`: the open folder. `account()`: what is known of the account, `signIn()` asks the window's agent for it when it
  * runs. `begin({ text, images, free })` gives the chat its first message.
  */
-function createHome(context, { root, models, account, send, begin, output }) {
+function createHome(context, { root, models, account, send, begin, output, onAccount }) {
 	const { globalState } = context;
 	const pendingFile = path.join(context.globalStorageUri.fsPath, 'first-message.json');
 	const defaultParent = () => globalState.get('home.parent') ?? path.join(os.homedir(), 'PiPilot Projects');
@@ -87,6 +88,7 @@ function createHome(context, { root, models, account, send, begin, output }) {
 				let said;
 				try { said = JSON.parse(line); } catch { return; }
 				heard(said);
+				if (said.type === 'account' || said.type === 'signInUrl') onAccount?.(said);
 				// Signed in, or known not to be: it has no more to do until the person asks again.
 				if (said.type === 'account' && (said.signedIn || !signingIn)) { helper = undefined; child.kill(); }
 			});
@@ -178,7 +180,8 @@ function createHome(context, { root, models, account, send, begin, output }) {
 	};
 
 	function use(shown) {
-		if (panel && panel !== shown) panel.dispose();
+		// One coming back from the last session while a fresh one is there, which already closes it.
+		if (panel && panel !== shown) { shown.dispose(); return; }
 		panel = shown;
 		const { webview } = shown;
 		shown.iconPath = { light: vscode.Uri.joinPath(media, 'tab-light.svg'), dark: vscode.Uri.joinPath(media, 'tab-dark.svg') };
@@ -196,6 +199,7 @@ function createHome(context, { root, models, account, send, begin, output }) {
 		view = wanted;
 		if (view === 'news') globalState.update('home.news', news[0].id);
 		if (panel) { panel.reveal(); show(); return; }
+		closeSleeping(vscode, 'pipilot.home');
 		use(vscode.window.createWebviewPanel('pipilot.home', 'Welcome', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] }));
 	}
 	/** On the first start the set-up, after an update what is new, and the start page in a window without a folder. */
@@ -219,7 +223,7 @@ function createHome(context, { root, models, account, send, begin, output }) {
 		vscode.workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('workbench.colorTheme') || event.affectsConfiguration('pipilot')) show(); }),
 		{ dispose: () => helper?.kill() },
 	);
-	return { start, heard, open, show };
+	return { start, heard, open, show, askAccount };
 }
 
 module.exports = { createHome, cleanName, freeFolder, readSettings, editorsHere };

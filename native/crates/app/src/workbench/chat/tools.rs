@@ -165,6 +165,17 @@ pub fn look(name: &str, input: &Value) -> Look {
             };
             Look { question: change_question(action_name).map(Into::into), ..shape(Kind::Step, action("change", action_name), glyph, detail) }
         }
+        "mcp__ide__routines" => {
+            let (words, question) = match action_name {
+                "save" => (("Saved a routine", "Saving a routine"), Some("Save this routine?")),
+                "delete" => (("Deleted a routine", "Deleting a routine"), Some("Delete this routine?")),
+                "on" | "off" => (("Changed a routine", "Changing a routine"), None),
+                _ => (("Looked at the routines", "Looking at the routines"), None),
+            };
+            Look { question: question.map(Into::into), ..shape(Kind::Step, words, "clock", first(input, &["name"]).unwrap_or_default()) }
+        }
+        "mcp__ide__remember" => shape(Kind::Step, if action_name == "forget" { ("Forgot", "Forgetting") } else { ("Remembered", "Remembering") }, "list", first(input, &["text"]).unwrap_or_default()),
+        "mcp__ide__report" => shape(Kind::Step, ("Reported", "Reporting"), "check", first(input, &["text"]).unwrap_or_default()),
         _ => {
             let words = ["mcp__pipilot_account__", "mcp__pipilot__", "mcp__ide__", "mcp__"].iter().find_map(|prefix| name.strip_prefix(prefix)).unwrap_or(name).replace('_', " ");
             let words = words.trim();
@@ -200,6 +211,11 @@ pub fn asked(tool: &str, input: &Value) -> String {
         };
         let warning = if POWERFUL.is_match(app) { format!("\n{app} can change your computer and files. Watch what it does.") } else { String::new() };
         return format!("PiPilot will use the mouse and keyboard in {app}, as you.{warning}\nYour answer counts for this chat. Press Stop at the top of the screen to end it.");
+    }
+    if tool == "mcp__ide__routines" {
+        let when = &input["when"];
+        let when = when.as_object().map(|when| when.iter().map(|(key, value)| format!("{key}: {}", value.as_str().map_or_else(|| value.to_string(), str::to_owned))).collect::<Vec<_>>().join(", "));
+        return [first(input, &["name", "id"]), when, first(input, &["task"])].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
     }
     if let Some(site) = input["site"].as_str() {
         return format!("PiPilot will read {site} in the browser tab and can press and type there. If you are signed in to it, it acts as you.\nYour answer counts until you close the IDE.");

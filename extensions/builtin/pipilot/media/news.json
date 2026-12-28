@@ -9,6 +9,7 @@
 			{ "icon": "phone", "title": "Phone, desktop and web previews", "text": "See your app run beside your code, and have PiPilot test it there.", "command": "pipilot.phone", "action": "Open a phone", "project": true },
 			{"icon": "plus", "title": "Your choice of model", "text": "Free models through Kilo without a key, your own API keys, Ollama on your computer, or any OpenAI or Anthropic compatible server.", "command": "pipilot.models", "action": "Choose models"},
 			{ "icon": "bolt", "title": "Free AI", "text": "Work with Duck.ai through PiPilot when your prompts run out. It can read and change your project.", "command": "pipilot.freeAi", "action": "Open Free AI" },
+			{ "icon": "retry", "title": "An always-on agent", "text": "Give it routines, such as a morning brief or a tidy downloads folder. It goes on in the tray when you close the window, and tells you when it needs you.", "command": "pipilot.agent.page", "action": "Meet your agent" },
 			{ "icon": "cloud", "title": "Cloud agents", "text": "Send a chat to the cloud, close your computer, and bring the changes back when you return.", "command": "pipilot.cloudRuns.focus", "action": "See cloud agents" },
 			{ "icon": "clip", "title": "Drop anything on the chat", "text": "Pictures, PDFs, documents, files and folders go along with your message. You can also speak it." },
 			{ "icon": "clock", "title": "Your chats, in order", "text": "Rename and delete earlier chats, and find them by day or by name.", "command": "pipilot.history", "action": "Open chat history" }

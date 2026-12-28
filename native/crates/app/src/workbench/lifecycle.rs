@@ -83,6 +83,17 @@ impl Workbench {
         });
     }
 
+    /// Quit in the tray's menu. A question about unsaved files needs its window.
+    pub(crate) fn quit_from_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.modified_working_copy_names().is_empty() {
+            crate::background::reveal(window, cx);
+        }
+        cx.spawn_in(window, async move |_, cx| {
+            quit_all_windows(cx).await;
+        })
+        .detach();
+    }
+
     /// The window's close button asks the lifecycle first, as Electron's `close` event does in windowImpl.ts.
     pub fn watch_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.set_global(LastClosedWindow(None));
@@ -99,6 +110,15 @@ impl Workbench {
     }
 
     fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let last = cx.windows().into_iter().filter(|handle| handle.downcast::<Workbench>().is_some()).count() == 1;
+        if last && !self.extension_development && crate::background::keeps(cx) {
+            // The agent goes on. Nothing is closed, so nothing has to be asked.
+            self.will_save_state();
+            crate::background::hide(window, cx);
+            drop(self.execute_command("pipilot.agent.hidden", Vec::new(), window, cx));
+            cx.defer(save_windows_state);
+            return;
+        }
         self.shutdown(ShutdownReason::Close, window, cx, |workbench, window, cx| {
             if cx.windows().into_iter().filter(|handle| handle.downcast::<Workbench>().is_some()).count() == 1 {
                 let state = workbench.window_state(window, cx);

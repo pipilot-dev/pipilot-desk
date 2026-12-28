@@ -137,6 +137,8 @@ struct Facts {
     /// Whether the plan has cloud agents.
     cloud: bool,
     run: Option<CloudRun>,
+    /// The chat or run of the always-on agent that is on the screen in place of the project's: its name and status.
+    always: Option<(String, String)>,
 }
 
 pub(super) struct Chat {
@@ -251,9 +253,14 @@ impl Chat {
         self.post(json!({ "type": "command", "command": command }), cx);
     }
 
+    /// Whether there is somewhere to work: a trusted folder, or the always-on agent's own.
+    fn has_place(&self) -> bool {
+        self.facts.always.is_some() || self.facts.has_folder && self.facts.trusted
+    }
+
     /// Whether PiPilot can be asked something: a trusted folder, and an account or a model that needs none.
     fn ready(&self) -> bool {
-        self.facts.has_folder && self.facts.trusted && (self.facts.signed_in == Some(true) || self.facts.signed_in == Some(false) && (self.free_ai || self.facts.model.is_some()))
+        self.has_place() && (self.facts.signed_in == Some(true) || self.facts.signed_in == Some(false) && (self.free_ai || self.facts.model.is_some()))
     }
 
     pub(super) fn set_ink(&mut self, ink: Ink, cx: &mut Context<Self>) {
@@ -316,6 +323,7 @@ impl Chat {
                     CloudRun { status: text(&run["status"]), name: text(&run["name"]), minutes: run["minutes"].as_f64().unwrap_or_default().round() as i64, note: text(note), shown: run["shown"] == true, busy: run["busy"].as_str().map(str::to_owned) }
                 });
             }
+            "always" => self.facts.always = message["run"].is_object().then(|| (text(&message["run"]["name"]), text(&message["run"]["status"]))),
             "taken" => {
                 self.message.clear();
                 self.pictures.clear();

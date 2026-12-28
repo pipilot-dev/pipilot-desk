@@ -3,9 +3,11 @@
 
 // The events that make up the conversation; the rest is state, of which only the latest counts.
 const STORY = new Set(['user', 'text', 'tool', 'toolResult', 'permission', 'question', 'answered', 'error', 'notice', 'end']);
-const STATE = new Set(['account', 'usage', 'skills', 'sessions', 'changes', 'autoApprove', 'computerUse', 'signInUrl', 'title', 'free', 'models', 'cloud']);
+const STATE = new Set(['account', 'usage', 'skills', 'sessions', 'changes', 'autoApprove', 'computerUse', 'signInUrl', 'title', 'free', 'models', 'cloud', 'always']);
+/** The state that belongs to one conversation rather than to the person. */
+const OWN = new Set(['title', 'changes']);
 
-module.exports = class ChatHost {
+class ChatHost {
 	constructor(onMessage) {
 		this.onMessage = onMessage;
 		this.views = new Set();
@@ -55,6 +57,22 @@ module.exports = class ChatHost {
 		for (const { webview } of this.views) webview.postMessage(message);
 	}
 
+	/** The conversation as it is now, to go on behind another one. */
+	aside() {
+		const host = new ChatHost(() => {});
+		Object.assign(host, { story: structuredClone(this.story), queued: [...this.queued], busy: this.busy, since: this.since, state: Object.fromEntries(Object.entries(this.state).filter(([type]) => OWN.has(type))) });
+		return host;
+	}
+	/** Shows another conversation, also one that is under way. */
+	turnTo({ story, queued, busy, since }, title) {
+		Object.assign(this, { story: structuredClone(story), queued: [...queued], busy, since });
+		delete this.state.changes;
+		this.post({ type: 'title', title });
+		for (const { webview } of this.views) webview.postMessage({ type: 'story', events: this.story, queued: this.queued, busy, since, reset: true });
+	}
+	/** Whether a message is about the person or the IDE, whichever conversation is on the screen. */
+	static shared(type) { return STATE.has(type) && !OWN.has(type); }
+
 	/** Another conversation: a new one, or `events` of a saved one. */
 	reset(events = [], title) {
 		this.clear();
@@ -63,4 +81,5 @@ module.exports = class ChatHost {
 		this.post({ type: 'title', title });
 		for (const { webview } of this.views) webview.postMessage({ type: 'story', events, queued: [], busy: false, reset: true });
 	}
-};
+}
+module.exports = ChatHost;

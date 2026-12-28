@@ -1612,6 +1612,28 @@ mod tests {
         assert!(workbench.read_with(cx, |workbench, _| workbench.webview_panels.panels[0].html.contains("<body>Fehler beim Laden von preview</body>")));
     }
 
+    /// An extension closes its webview's tab by the id the host was told, not only the tabs of files.
+    #[gpui::test]
+    fn an_extension_closes_the_tab_of_its_panel(cx: &mut gpui::TestAppContext) {
+        let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+        let themes = exthost::scan::scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+        let theme = crate::theme::load_theme(&[themes], "Dark Modern").unwrap();
+        let (sender, _host) = std::sync::mpsc::channel();
+        let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, crate::languages::Languages::new(&[]), crate::default_settings(), crate::host_sync::HostSync::new(sender), cx));
+        for handle in ["h1", "h2"] {
+            let init = json!({ "title": handle, "panelOptions": {}, "webviewOptions": {} });
+            workbench.update_in(cx, |workbench, window, cx| drop(workbench.handle_webview_request("$createWebviewPanel", &[json!({ "id": "ext" }), json!(handle), json!("preview"), init, json!({})], window, cx)));
+        }
+        let id = workbench.read_with(cx, |workbench, _| {
+            let editor = workbench.editors.editors.iter().find(|editor| workbench.webview_title(&editor.document().path).as_deref() == Some("h1")).unwrap();
+            format!("{}~mainThreadWebview-preview-workbench.editors.webviewInput-{} ", workbench.groups_in_grid_order()[0], editor.document().uri_string())
+        });
+        workbench.update_in(cx, |workbench, window, cx| _ = workbench.close_tabs(&[json!(id)], window, cx));
+        cx.run_until_parked();
+        let left = workbench.read_with(cx, |workbench, _| workbench.editors.editors.iter().map(|editor| workbench.webview_title(&editor.document().path).unwrap().to_string()).collect::<Vec<_>>());
+        assert_eq!(left, ["h2"]);
+    }
+
     /// mainThreadWebviewPanels.test.ts "fails restoring a webview whose extension is not available instead of waiting
     /// forever (#352554)": once the installed extensions are registered a restored panel of an extension that does not
     /// run shows the error with the info icon; a live panel is not claimed, and Try Again once the extension runs

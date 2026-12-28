@@ -23,9 +23,49 @@ pub struct ComputerUse {
     stopped: Arc<AtomicBool>,
 }
 
+/// Only PiPilot's extension calls these: a message from the system while the person is in another app, and where the app
+/// is, to start it when they sign in to the computer.
+const NOTIFY: &str = "_pipilot.notify";
+const APP_PATH: &str = "_pipilot.appPath";
+/// Whether the always-on agent has work, for `crate::background`.
+const BACKGROUND: &str = "_pipilot.background";
+
 impl Workbench {
     pub(super) fn register_computer_use_commands(&mut self) {
         self.commands.register(COMMAND, |workbench, args, window, cx| workbench.use_computer(args.into_iter().next().unwrap_or_default(), window, cx));
+        self.commands.register(NOTIFY, |_, args, window, cx| {
+            let message = args.into_iter().next().unwrap_or_default();
+            if cx.active_window().is_none() {
+                let main = window.window_handle();
+                cx.set_app_identity(&crate::app_icon::window_app_id().unwrap_or_else(|| "PiPilot".into()), "PiPilot");
+                let run = message["run"].clone();
+                let workbench = cx.entity().downgrade();
+                cx.on_system_notification_response(move |_, cx| {
+                    cx.activate(true);
+                    let run = run.clone();
+                    let _ = main.update(cx, |_, window, cx| {
+                        crate::background::reveal(window, cx);
+                        if run.is_string() {
+                            let _ = workbench.update(cx, |workbench, cx| drop(workbench.execute_command("pipilot.agent.open", vec![json!({ "id": run })], window, cx)));
+                        }
+                    });
+                });
+                let part = |key: &str| message[key].as_str().unwrap_or_default().to_owned().into();
+                cx.show_system_notification(gpui::SystemNotification { tag: "pipilot-agent".into(), title: part("title"), body: part("body"), actions: Vec::new() });
+            }
+            Outcome::done()
+        });
+        self.commands.register(BACKGROUND, |_, args, _, cx| {
+            let state = args.into_iter().next().unwrap_or_default();
+            let shown = crate::tray::Shown { status: state["status"].as_str().unwrap_or_default().into(), paused: state["paused"] == true };
+            crate::background::set(state["keep"] == true, shown, cx);
+            Outcome::done()
+        });
+        self.commands.register(APP_PATH, |_, _, _, _| {
+            // An AppImage runs from a folder that is gone when it ends.
+            let app = std::env::var("APPIMAGE").ok().or_else(|| std::env::current_exe().ok().map(|path| path.to_string_lossy().into_owned()));
+            Outcome::Ready(Ok(json!(app)))
+        });
     }
 
     fn use_computer(&mut self, request: Value, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
@@ -45,11 +85,12 @@ impl Workbench {
         let (session, stopped) = (self.computer_use.session.clone(), self.computer_use.stopped.clone());
         let (workbench, handle) = (cx.entity(), window.window_handle());
         let (sender, receiver) = oneshot::channel();
+        let watching = request["watch"] == true;
         // Opening a window draws it at once, which reads the workbench that this command is still updating.
         cx.defer(move |cx| {
             // Without the Stop button nothing may happen.
             if !stopped.load(Ordering::SeqCst)
-                && let Err(error) = show_bar(&workbench, handle, &stopped, cx)
+                && let Err(error) = show_bar(&workbench, handle, &stopped, watching, cx)
             {
                 let _ = sender.send(Ok(json!({ "error": format!("The Stop button could not be shown, so nothing was done: {error:#}") })));
                 return;
@@ -86,7 +127,7 @@ fn close_bar(workbench: &Entity<Workbench>, cx: &mut App) {
     }
 }
 
-fn show_bar(workbench: &Entity<Workbench>, main: gpui::AnyWindowHandle, stopped: &Arc<AtomicBool>, cx: &mut App) -> anyhow::Result<()> {
+fn show_bar(workbench: &Entity<Workbench>, main: gpui::AnyWindowHandle, stopped: &Arc<AtomicBool>, watching: bool, cx: &mut App) -> anyhow::Result<()> {
     if let Some(bar) = bars(cx).first() {
         // An app that opened since may cover it.
         #[cfg(target_os = "linux")]
@@ -117,7 +158,7 @@ fn show_bar(workbench: &Entity<Workbench>, main: gpui::AnyWindowHandle, stopped:
                 bar.stopped.store(true, Ordering::SeqCst);
                 window.remove_window();
             });
-            StopBar { workbench: workbench.downgrade(), main, stopped, _released: released }
+            StopBar { workbench: workbench.downgrade(), main, stopped, watching, _released: released }
         })
     })?;
     Ok(())
@@ -127,6 +168,8 @@ struct StopBar {
     workbench: gpui::WeakEntity<Workbench>,
     main: gpui::AnyWindowHandle,
     stopped: Arc<AtomicBool>,
+    /// The person shows how something is done: the button ends that.
+    watching: bool,
     _released: gpui::Subscription,
 }
 
@@ -157,12 +200,12 @@ impl Render for StopBar {
             .border_color(rgb(0xf08a24))
             .text_color(rgb(0xf5f1ea))
             .text_size(px(13.))
-            .child(div().flex().items_center().gap(px(9.)).child(div().size(px(8.)).rounded_full().bg(rgb(0xf08a24))).child("PiPilot is using your computer"))
+            .child(div().flex().items_center().gap(px(9.)).child(div().size(px(8.)).rounded_full().bg(rgb(0xf08a24))).child(if self.watching { "PiPilot is watching you do it" } else { "PiPilot is using your computer" }))
             .child(
                 div()
                     .id("stop")
                     .role(gpui::Role::Button)
-                    .aria_label("Stop PiPilot")
+                    .aria_label(if self.watching { "Done" } else { "Stop PiPilot" })
                     .h(px(28.))
                     .px(px(14.))
                     .flex()
@@ -171,7 +214,7 @@ impl Render for StopBar {
                     .bg(rgb(0xb4560c))
                     .hover(|style| style.bg(rgb(0x9a4809)))
                     .cursor_pointer()
-                    .child("Stop")
+                    .child(if self.watching { "Done" } else { "Stop" })
                     // On the press: a release may never come while the agent moves the mouse.
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|bar, _, window, cx| bar.stop(window, cx))),
             )

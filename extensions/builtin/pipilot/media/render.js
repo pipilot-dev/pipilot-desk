@@ -40,3 +40,14 @@ function icon(name, size = 16) {
 	svg.append(path);
 	return svg;
 }
+
+// A stylesheet can fail to load when the page opens beside another that closes, and leaves the page bare: asked again.
+addEventListener('load', () => {
+	const check = (link, left) => {
+		if (link.sheet || !left) return;
+		const fresh = el('link', { rel: 'stylesheet', href: `${link.href.split('?')[0]}?again=${left}` });
+		fresh.addEventListener('error', () => setTimeout(check, 300, fresh, left - 1));
+		link.replaceWith(fresh);
+	};
+	for (const link of document.querySelectorAll('link[rel=stylesheet]')) check(link, 5);
+});

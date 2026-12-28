@@ -15,7 +15,9 @@ const { createHome } = require('./home.js');
 const { Models } = require('./models.js');
 const { pdf } = require('./pdf.js');
 const preview = require('./preview.js');
+const AlwaysOn = require('./always.js');
 const Computer = require('./computer.js');
+const Hold = require('./hold.js');
 const Cloud = require('./cloud.js');
 
 /** What the agent on this computer says about the conversation it works on. */
@@ -28,11 +30,14 @@ exports.activate = context => {
 	const root = vscode.workspace.workspaceFolders?.find(folder => folder.uri.scheme === 'file')?.uri.fsPath;
 	// Not for a home or root folder: recording those would read the whole disk.
 	const changes = root && root !== os.homedir() && path.dirname(root) !== root ? new Changes(root, context.globalStorageUri.fsPath) : undefined;
-	const computer = new Computer(output);
-	const models = new Models(context, async () => { post(models.menu()); home.show(); if (engine) send(await models.forAgent()); });
+	const hold = new Hold(new Computer(output));
+	const computerOn = () => vscode.workspace.getConfiguration('pipilot').get('computerUse') === true;
+	const models = new Models(context, async () => { post(models.menu()); home.show(); always.renew(); if (engine) send(await models.forAgent()); });
 	const home = createHome(context, {
 		root, output, models, send: message => send(message), account: () => chat.state.account && { signedIn: chat.state.account.signedIn, error: chat.state.account.error },
-		begin: async ({ text, images = [], free }) => { await showChat(); const message = { text, images, mode: 'agent' }; if (free) await askFree(message); else { written.set(text, message); await prompt(message); } },
+		// Asked for the agent's chat in a window without a project.
+		onAccount: message => chat.post(message),
+		begin: async ({ text, images = [], free }) => { always.leave(); await showChat(); const message = { text, images, mode: 'agent' }; if (free) await askFree(message); else { written.set(text, message); await prompt(message); } },
 	});
 	const inlineEdits = new Map();
 	const siteCodes = new Map();
@@ -47,7 +52,8 @@ exports.activate = context => {
 		// A message must not vanish without a word.
 		post({ type: 'error', text: `That did not work: ${error.message}` });
 	}));
-	const post = message => chat.post(message);
+	/** What the project's agent says goes behind the always-on agent's chat while that is on the screen. */
+	const post = message => (always.aside && !ChatHost.shared(message.type) ? always.aside : chat).post(message);
 	const showChat = () => tab ? tab.reveal(undefined, false) : vscode.commands.executeCommand('pipilot.chat.focus');
 	// The preview that the chat's tab covered to ask something: it comes back once that is answered.
 	let covered;
@@ -61,6 +67,11 @@ exports.activate = context => {
 		openChat: id => new Promise(resolve => { chat.reset(); if (!id) { send({ type: 'newChat' }); resolve(); return; } opened = resolve; setTimeout(resolve, 5000); send({ type: 'open', id }); }),
 	});
 	let side;
+	const always = new AlwaysOn({
+		context, output, chat, models, hold, showChat, browser, computerUse: computerOn, autoApprove, cloud: () => cloud, askAccount: message => home.askAccount(message),
+		ide: (folder, kind, input) => ide(context, folder, kind, input),
+		chatVisible: () => tab ? tab.visible : side?.visible === true,
+	});
 	/** The agent's question to the free AI that waits for its answer, and what goes along with the next one. */
 	let freeTurn, freeFiles = { attach: [], attached: [] };
 	const compactAt = () => vscode.workspace.getConfiguration('pipilot').get('freeAi.compactAt');
@@ -70,7 +81,7 @@ exports.activate = context => {
 		if (!root || !vscode.workspace.isTrusted) { post({ type: 'quote', text }); return; }
 		send({ type: 'freeAnswer', question, text, size, mode: 'agent' });
 	}
-	const showComputer = () => post({ type: 'computerUse', value: computer.on });
+	const showComputer = () => post({ type: 'computerUse', value: computerOn() });
 
 	function send(message) {
 		// The agent and previews run code from the folder: never before the person trusts it.
@@ -82,11 +93,11 @@ exports.activate = context => {
 			child.stdin.on('error', () => {});
 			child.stderr.on('data', data => output.append(data.toString()));
 			readline.createInterface({ input: child.stdout }).on('line', line => { try { receive(JSON.parse(line)); } catch (error) { output.appendLine(`${error.message}: ${line.slice(0, 200)}`); } });
-			const ended = detail => { if (engine !== child) return; engine = undefined; busy = false; computer.end(); cloud.engineEnded(); for (const done of inlineEdits.values()) done({ error: 'The agent stopped.' }); inlineEdits.clear(); for (const done of siteCodes.values()) done(); siteCodes.clear(); post({ type: 'error', text: `The agent stopped (${detail}). Send a message to start it again.` }); post({ type: 'busy', busy: false }); };
+			const ended = detail => { if (engine !== child) return; engine = undefined; busy = false; hold.release('project'); cloud.engineEnded(); for (const done of inlineEdits.values()) done({ error: 'The agent stopped.' }); inlineEdits.clear(); for (const done of siteCodes.values()) done(); siteCodes.clear(); post({ type: 'error', text: `The agent stopped (${detail}). Send a message to start it again.` }); post({ type: 'busy', busy: false }); };
 			child.on('error', error => ended(error.message));
 			child.on('exit', code => ended(`exit ${code}`));
 			send({ type: 'autoApprove', value: autoApprove() });
-			send({ type: 'computerUse', value: computer.on });
+			send({ type: 'computerUse', value: computerOn() });
 			held = [];
 			models.forAgent().catch(error => { output.appendLine(`Models: ${error.message}`); }).then(chosen => { if (engine !== child) return; const waited = held ?? []; held = undefined; for (const next of chosen ? [chosen, ...waited] : waited) send(next); });
 		}
@@ -181,8 +192,8 @@ exports.activate = context => {
 			await browser.freeAi({ attach, auto: true, ...message.first ? { fresh: true, about: { ...message.about, attached } } : { text: message.text } });
 			return;
 		}
-		if (message.type === 'browser') { send({ type: 'answer', id: message.id, value: await browser.use(root, message.request) }); return; }
-		if (message.type === 'computer') { send({ type: 'answer', id: message.id, value: await computer.act(message.request) }); return; }
+		if (message.type === 'browser') { send({ type: 'answer', id: message.id, value: await hold.browser('project', () => browser.use(root, message.request)) }); return; }
+		if (message.type === 'computer') { send({ type: 'answer', id: message.id, value: await hold.computer('project', message.request) }); return; }
 		if (message.type === 'ide') { send({ type: 'answer', id: message.id, value: await ide(context, root, message.kind, message.input) }); return; }
 		home.heard(message);
 		if (message.type === 'siteCode') { siteCodes.get(message.id)?.(message.code); siteCodes.delete(message.id); return; }
@@ -190,11 +201,16 @@ exports.activate = context => {
 		if (message.type === 'busy') {
 			busy = message.busy;
 			if (!busy) { freeTurn = undefined; browser.freeOver(); }
-			if (!busy) { showChanges(); computer.end(); }
+			if (!busy) { showChanges(); hold.release('project'); }
 			// Finished behind another tab: mark this one. A moment later, as the agent may have just switched tabs.
 			if (!busy) setTimeout(() => { if (tab && !busy && !tab.visible) tab.title = '● PiPilot'; }, 600);
 		}
 		if (message.type === 'history') { chat.reset(message.events, message.title); opened?.(); opened = undefined; return; }
+		if (always.shown && (message.type === 'permission' || message.type === 'question')) {
+			post(message);
+			vscode.window.showInformationMessage('PiPilot has a question in your project.', 'Open').then(choice => { if (choice) { always.leave(); showChat(); } });
+			return;
+		}
 		if (message.type === 'permission' || message.type === 'question') { if (tab && !tab.visible) covered = preview.shown(); if (!tab?.visible) showChat(); }
 		post(message);
 	}
@@ -307,6 +323,8 @@ exports.activate = context => {
 	};
 
 	async function fromChat(message, view) {
+		if (message.type === 'tier') always.tier(message.value);
+		if (always.shown && await always.fromChat(message, (text, files) => withFiles(text, files))) return;
 		if (message.type === 'freeAi') { await askFree(message); return; }
 		if (cloud.attached) {
 			switch (message.type) {
@@ -322,6 +340,7 @@ exports.activate = context => {
 		}
 		switch (message.type) {
 			case 'ready':
+				always.strip();
 				chat.open(view, { hasFolder: !!root, trusted: vscode.workspace.isTrusted, folder: root && path.basename(root) });
 				post({ type: 'autoApprove', value: autoApprove() });
 				showComputer();
@@ -392,21 +411,40 @@ exports.activate = context => {
 		}),
 		vscode.commands.registerCommand('pipilot.openInSide', () => { tab?.dispose(); vscode.commands.executeCommand('pipilot.chat.focus'); }),
 		vscode.workspace.onDidGrantWorkspaceTrust(() => { post({ type: 'trusted' }); send({ type: 'account' }); }),
-		vscode.workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('pipilot.autoApprove')) { if (engine) send({ type: 'autoApprove', value: autoApprove() }); post({ type: 'autoApprove', value: autoApprove() }); } if (event.affectsConfiguration('pipilot.computerUse')) { if (engine) send({ type: 'computerUse', value: computer.on }); if (!computer.on) computer.end(); showComputer(); } }),
+		vscode.workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('pipilot.autoApprove')) { if (engine) send({ type: 'autoApprove', value: autoApprove() }); post({ type: 'autoApprove', value: autoApprove() }); } if (event.affectsConfiguration('pipilot.agent')) always.show(); if (event.affectsConfiguration('pipilot.computerUse')) { if (engine) send({ type: 'computerUse', value: computerOn() }); always.renew(); always.show(); showComputer(); } }),
 		vscode.workspace.registerTextDocumentContentProvider('pipilot-before', { provideTextDocumentContent: uri => uri.query ? changes.before(uri.path.slice(1)) : '' }),
 		vscode.commands.registerCommand('pipilot.edit', editSelection),
 		// Also what the Stop button of the bar over other apps runs.
-		vscode.commands.registerCommand('pipilot.stop', () => { if (cloud.attached) cloud.send({ type: 'stop' }); else if (engine) send({ type: 'stop' }); }),
-		vscode.commands.registerCommand('pipilot.newChat', () => { cloud.detach(); send({ type: 'newChat' }); chat.reset(); showChat(); }),
-		vscode.commands.registerCommand('pipilot.history', async () => { await showChat(); send({ type: 'sessions' }); post({ type: 'showHistory' }); }),
+		vscode.commands.registerCommand('pipilot.stop', () => { const who = hold.onComputer; if (who === 'lesson') return; if (who && who !== 'project') always.stop(who); else if (cloud.attached) cloud.send({ type: 'stop' }); else if (engine) send({ type: 'stop' }); }),
+		vscode.commands.registerCommand('pipilot.newChat', () => { always.leave(); cloud.detach(); send({ type: 'newChat' }); chat.reset(); showChat(); }),
+		vscode.commands.registerCommand('pipilot.history', async () => { always.leave(); await showChat(); send({ type: 'sessions' }); post({ type: 'showHistory' }); }),
 		vscode.commands.registerCommand('pipilot.signIn', () => send({ type: 'signIn' })),
-		vscode.commands.registerCommand('pipilot.signOut', () => { cloud.detach(); send({ type: 'signOut' }); chat.reset(); }),
+		vscode.commands.registerCommand('pipilot.signOut', () => { always.leave(); cloud.detach(); send({ type: 'signOut' }); chat.reset(); }),
 		cloud,
-		vscode.commands.registerCommand('pipilot.cloud.start', async () => { await showChat(); await cloud.start({ text: chat.draft.text, mode: chat.draft.mode }); }),
+		vscode.commands.registerCommand('pipilot.cloud.start', async () => { always.leave(); await showChat(); await cloud.start({ text: chat.draft.text, mode: chat.draft.mode }); }),
 		vscode.commands.registerCommand('pipilot.cloud.refresh', () => cloud.refresh()),
-		vscode.commands.registerCommand('pipilot.cloud.open', run => cloud.open(run ?? cloud.run)),
-		vscode.commands.registerCommand('pipilot.cloud.bringBack', async run => { await cloud.open(run ?? cloud.run); if (cloud.attached) await cloud.bringBack(); }),
+		vscode.commands.registerCommand('pipilot.cloud.open', run => { always.leave(); return cloud.open(run ?? cloud.run); }),
+		vscode.commands.registerCommand('pipilot.cloud.bringBack', async run => { always.leave(); await cloud.open(run ?? cloud.run); if (cloud.attached) await cloud.bringBack(); }),
 		vscode.commands.registerCommand('pipilot.cloud.delete', run => cloud.remove(run)),
+		// The always-on agent (always.js).
+		always,
+		vscode.window.registerWebviewPanelSerializer('pipilot.agentPage', { deserializeWebviewPanel: async panel => always.usePage(panel) }),
+		vscode.commands.registerCommand('pipilot.agent.page', () => always.openPage()),
+		vscode.commands.registerCommand('pipilot.agent.hidden', () => always.hidden()),
+		vscode.commands.registerCommand('pipilot.agent.new', () => always.openPage({ routine: null })),
+		vscode.commands.registerCommand('pipilot.agent.edit', row => always.openPage({ routine: row?.id ?? null })),
+		vscode.commands.registerCommand('pipilot.agent.talk', () => always.talk()),
+		vscode.commands.registerCommand('pipilot.agent.teach', () => always.teach()),
+		vscode.commands.registerCommand('pipilot.agent.memory', () => always.openMemory()),
+		vscode.commands.registerCommand('pipilot.agent.pause', () => always.pause(true)),
+		vscode.commands.registerCommand('pipilot.agent.resume', () => always.pause(false)),
+		vscode.commands.registerCommand('pipilot.agent.run', row => row && always.runNow(row.id)),
+		vscode.commands.registerCommand('pipilot.agent.on', row => row && always.turn(row.id, true)),
+		vscode.commands.registerCommand('pipilot.agent.off', row => row && always.turn(row.id, false)),
+		vscode.commands.registerCommand('pipilot.agent.delete', row => row && always.deleteRoutine(always.routine(row.id))),
+		vscode.commands.registerCommand('pipilot.agent.open', row => row && always.open(row.id)),
+		vscode.commands.registerCommand('pipilot.agent.stop', row => row && always.stop(row.id)),
+		vscode.commands.registerCommand('pipilot.agent.forget', row => row && always.forget(always.run(row.id))),
 		// The buttons at the top right of the window.
 		vscode.commands.registerCommand('pipilot.browser', () => browser.open(root).catch(error => output.appendLine(error.message))),
 		vscode.commands.registerCommand('pipilot.browser.newTab', browser.newTab),
@@ -437,9 +475,10 @@ const { selection: range, document } = editor;
 			await showChat();
 			post({ type: 'quote', text });
 		}),
-		{ dispose: () => { preview.stopAll(); computer.end(); const child = engine; engine = undefined; child?.kill(); } },
+		{ dispose: () => { preview.stopAll(); hold.release('project'); const child = engine; engine = undefined; child?.kill(); } },
 	);
 	// A project opens with the chat beside the code the first time; after that the layout is the person's.
+	always.start();
 	home.start().catch(error => output.appendLine(`Welcome: ${error.stack}`));
 	if (root && !context.workspaceState.get('introduced')) {
 		context.workspaceState.update('introduced', true);

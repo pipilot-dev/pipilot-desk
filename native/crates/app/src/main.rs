@@ -59,7 +59,9 @@ mod keybinding_editing;
 mod keybindings;
 mod keybindings_editor;
 mod keyboard_layout;
+mod background;
 mod keyboard_mapper;
+mod tray;
 mod system_wide_keybindings;
 mod language_feature_debounce;
 mod language_features;
@@ -252,6 +254,10 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let launches = launch::listen(&socket);
+    if args.iter().any(|arg| arg == background::FLAG) {
+        background::start_hidden();
+    }
+    let args: Vec<String> = args.iter().filter(|arg| *arg != background::FLAG).cloned().collect();
     #[cfg(unix)]
     let listening = launches.is_some();
     let screenshot = flag_value("--screenshot").map(PathBuf::from);
@@ -324,6 +330,8 @@ fn main() -> anyhow::Result<()> {
     application.on_reopen(|cx| {
         if cx.windows().is_empty() {
             open_window_or_log(WindowRequest::default(), cx);
+        } else {
+            background::reveal_all(cx);
         }
     });
     // app.ts `open-url` and `open-file`: the bundle's CFBundleURLTypes route `code-oss://` urls here, its
@@ -392,9 +400,10 @@ fn main() -> anyhow::Result<()> {
         // windowsMainService.ts `open`: an exact restore of a hidden app hides it again.
         if exact_restore.is_some_and(|exact| exact.hide_application) {
             cx.hide();
-        } else {
+        } else if !background::starts_hidden() {
             cx.activate(true);
         }
+        background::started(cx);
     });
     // extensionHostStarter.ts `onWillShutdown`: the windows are closed; the extension hosts get their grace time to run
     // `deactivate` and exit before the process does. A launch meanwhile starts an instance of its own (main.ts unlinks
@@ -862,7 +871,7 @@ fn window_options(prepared: &PreparedWindow, ui: Option<windows_state::UiState>,
     // window.ts `WindowMinimumSize`.
     let window_min_size = Some(size(px(400.), px(270.)));
     // KWin's ext-background-effect draws the blur under the theme's translucent colors.
-    let options = WindowOptions { window_background: theme.window_background(), window_bounds: Some(window_bounds), display_id, titlebar: Some(titlebar), app_owns_titlebar_drag: true, window_min_size, app_id: crate::app_icon::window_app_id(), icon: crate::app_icon::window_icon(), focus: !minimized, window_decorations: *window_decorations, ..Default::default() };
+    let options = WindowOptions { window_background: theme.window_background(), window_bounds: Some(window_bounds), display_id, titlebar: Some(titlebar), app_owns_titlebar_drag: true, window_min_size, app_id: crate::app_icon::window_app_id(), icon: crate::app_icon::window_icon(), focus: !minimized && !background::starts_hidden(), show: !background::starts_hidden(), window_decorations: *window_decorations, ..Default::default() };
     (options, minimized, simple_full_screen)
 }
 

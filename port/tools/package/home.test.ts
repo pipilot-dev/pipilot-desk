@@ -8,7 +8,7 @@ const base = mkdtempSync(join(tmpdir(), 'pipilot-home-'));
 afterAll(() => rmSync(base, { recursive: true }));
 const extension = join(import.meta.dir, '../../../extensions/builtin/pipilot');
 const ran: any[][] = [];
-const window = { trusted: true, tabs: 0, receive: undefined as any, panels: 0, granted: undefined as any };
+const window = { trusted: true, tabs: 0, receive: undefined as any, panels: 0, granted: undefined as any, asleep: [] as any[], closed: [] as any[], wake: undefined as any };
 const settings: Record<string, any> = {};
 const event = () => ({ dispose() {} });
 mock.module('vscode', () => {
@@ -18,7 +18,7 @@ mock.module('vscode', () => {
 		commands: { registerCommand: event, executeCommand: async (...call: any[]) => { ran.push(call); return call[0] === '_pipilot.recentFolders' ? [join(base, 'known')] : undefined; } },
 		env: { openExternal() {}, clipboard: { writeText() {} } },
 		window: {
-			tabGroups: { get all() { return [{ tabs: Array(window.tabs) }]; } }, registerWebviewPanelSerializer: event,
+			tabGroups: { get all() { return [{ tabs: window.asleep.length ? window.asleep : Array(window.tabs) }]; }, close: async (tabs: any[]) => { window.closed.push(...tabs); return true; } }, registerWebviewPanelSerializer: (_: string, { deserializeWebviewPanel }: any) => { window.wake = deserializeWebviewPanel; return event(); },
 			createWebviewPanel: () => { window.panels++; return { webview: { asWebviewUri: (at: any) => at, onDidReceiveMessage: (heard: any) => { window.receive = heard; }, postMessage: (message: any) => { said.push(message); } }, onDidDispose: event, onDidChangeViewState: event, reveal() {}, visible: true }; },
 		},
 		workspace: { get isTrusted() { return window.trusted; }, onDidChangeConfiguration: event, onDidGrantWorkspaceTrust: (go: any) => { window.granted = go; return event(); }, getConfiguration: (section?: string) => ({ get: (key: string) => settings[section ? `${section}.${key}` : key], update: async (key: string, value: any) => { settings[section ? `${section}.${key}` : key] = value; } }) },
@@ -140,4 +140,20 @@ test('the news are for this version, and what the page offers exists', () => {
 		expect(allowed).toContain(`'${command}'`);
 		if (command.startsWith('pipilot.') && !command.endsWith('.focus')) expect([command, known.has(command)]).toEqual([command, true]);
 	}
+});
+
+test('a Welcome tab from the last session makes room for the fresh one, which stays', async () => {
+	const old = { input: { viewType: 'mainThreadWebview-pipilot.home' } };
+	window.asleep = [old, { input: { viewType: 'mainThreadWebview-other' } }, { input: undefined }];
+	delete settings['pipilot.welcome'];
+	const page = open(undefined, true);
+	await page.home.start();
+	expect(window.closed).toEqual([old]);
+	expect(window.panels).toBe(1);
+	let gone = false;
+	await window.wake({ webview: {}, dispose() { gone = true; } });
+	expect(gone).toBe(true);
+	await page.tell({ type: 'ready' });
+	expect(page.view()).toBe('setup');
+	window.asleep = [];
 });

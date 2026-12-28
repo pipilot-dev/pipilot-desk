@@ -312,9 +312,14 @@ impl Workbench {
 
     /// The group and index of the tab the host names `id`.
     fn find_tab(&self, id: &str) -> Option<(u32, usize)> {
+        // A webview's tab is named after its view type and the panel's own address (host_sync.rs `tab_dto`).
+        let is_webview = |group: u32, editor: &crate::editor::OpenEditor| {
+            let document = editor.document();
+            id.starts_with(&format!("{group}~")) && id.ends_with(&format!("-{} ", document.uri_string())) && self.webview_panels.panels.iter().any(|panel| panel.path == document.path)
+        };
         self.groups_in_grid_order().into_iter().find_map(|group| {
             let (editors, _) = self.editors.group_tabs(group);
-            editors.iter().position(|editor| tab_id(group, editor) == id).map(|index| (group, index))
+            editors.iter().position(|editor| tab_id(group, editor) == id || is_webview(group, editor)).map(|index| (group, index))
         })
     }
 

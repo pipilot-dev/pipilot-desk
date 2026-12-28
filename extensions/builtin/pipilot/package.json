@@ -10,12 +10,13 @@
 	"categories": ["Other"],
 	"main": "./extension.js",
 	"enabledApiProposals": ["contribTitleBar"],
-	"activationEvents": ["onStartupFinished", "onWebviewPanel:pipilot.chatTab", "onWebviewPanel:pipilot.home"],
+	"activationEvents": ["onStartupFinished", "onWebviewPanel:pipilot.chatTab", "onWebviewPanel:pipilot.home", "onWebviewPanel:pipilot.agentPage"],
 	"capabilities": { "untrustedWorkspaces": { "supported": "limited", "description": "The agent and previews run code from the folder, so they start once you trust it." } },
 	"contributes": {
-		"viewsContainers": { "activitybar": [{ "id": "pipilot-cloud", "title": "Cloud Agents", "icon": "media/cloud.svg" }], "secondarySidebar": [{ "id": "pipilot", "title": "PiPilot", "icon": "media/mark.svg" }] },
-		"views": { "pipilot": [{ "type": "webview", "id": "pipilot.chat", "name": "PiPilot", "icon": "media/mark.svg" }], "pipilot-cloud": [{ "id": "pipilot.cloudRuns", "name": "Cloud Agents", "icon": "media/cloud.svg" }] },
+		"viewsContainers": { "activitybar": [{ "id": "pipilot-agent", "title": "Always-On Agent", "icon": "media/agent.svg" }, { "id": "pipilot-cloud", "title": "Cloud Agents", "icon": "media/cloud.svg" }], "secondarySidebar": [{ "id": "pipilot", "title": "PiPilot", "icon": "media/mark.svg" }] },
+		"views": { "pipilot": [{ "type": "webview", "id": "pipilot.chat", "name": "PiPilot", "icon": "media/mark.svg" }], "pipilot-agent": [{ "id": "pipilot.agent", "name": "Always-On Agent", "icon": "media/agent.svg" }], "pipilot-cloud": [{ "id": "pipilot.cloudRuns", "name": "Cloud Agents", "icon": "media/cloud.svg" }] },
 		"viewsWelcome": [
+			{ "view": "pipilot.agent", "when": "pipilot.agent == new", "contents": "An agent that takes care of things on your computer: tidy a folder, read a page every morning, fill in a report, use your apps.\n[Get Started](command:pipilot.agent.page)\nIt works on time or when something changes, also when you close PiPilot, and asks before it changes anything.\n[Talk to It](command:pipilot.agent.talk)" },
 			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == unknown", "contents": "Connecting to PiPilot." },
 			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == signedOut", "contents": "Sign in to let PiPilot go on working in the cloud when this computer is off.\n[Sign In](command:pipilot.signIn)" },
 			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == unavailable", "contents": "The PiPilot cloud cannot be reached right now.\n[Try Again](command:pipilot.cloud.refresh)" },
@@ -23,6 +24,21 @@
 			{ "view": "pipilot.cloudRuns", "when": "pipilot.cloud == ready", "contents": "Nothing is running in the cloud.\nSend this project and its chat there, close your computer, and bring the changes back when you return.\n[Continue in the Cloud](command:pipilot.cloud.start)" }
 		],
 		"commands": [
+			{ "command": "pipilot.agent.page", "title": "Open Agent Page", "category": "PiPilot Agent", "icon": "$(home)" },
+			{ "command": "pipilot.agent.talk", "title": "New Chat with Your Agent", "category": "PiPilot Agent", "icon": "$(comment-discussion)" },
+			{ "command": "pipilot.agent.new", "title": "New Routine", "category": "PiPilot Agent", "icon": "$(add)" },
+			{ "command": "pipilot.agent.teach", "title": "Show It How", "category": "PiPilot Agent", "icon": "$(eye)" },
+			{ "command": "pipilot.agent.memory", "title": "What It Remembers", "category": "PiPilot Agent", "icon": "$(book)" },
+			{ "command": "pipilot.agent.pause", "title": "Pause All Routines", "category": "PiPilot Agent", "icon": "$(debug-pause)" },
+			{ "command": "pipilot.agent.resume", "title": "Resume Routines", "category": "PiPilot Agent", "icon": "$(play)" },
+			{ "command": "pipilot.agent.edit", "title": "Edit Routine", "category": "PiPilot Agent", "icon": "$(edit)" },
+			{ "command": "pipilot.agent.run", "title": "Run Now", "category": "PiPilot Agent", "icon": "$(play)" },
+			{ "command": "pipilot.agent.on", "title": "Turn On", "category": "PiPilot Agent", "icon": "$(debug-start)" },
+			{ "command": "pipilot.agent.off", "title": "Turn Off", "category": "PiPilot Agent", "icon": "$(debug-pause)" },
+			{ "command": "pipilot.agent.delete", "title": "Delete Routine", "category": "PiPilot Agent", "icon": "$(trash)" },
+			{ "command": "pipilot.agent.open", "title": "Open", "category": "PiPilot Agent", "icon": "$(comment-discussion)" },
+			{ "command": "pipilot.agent.stop", "title": "Stop", "category": "PiPilot Agent", "icon": "$(debug-stop)" },
+			{ "command": "pipilot.agent.forget", "title": "Remove from the List", "category": "PiPilot Agent", "icon": "$(close)" },
 			{ "command": "pipilot.cloud.start", "title": "Continue in the Cloud", "category": "PiPilot", "icon": "$(cloud-upload)", "enablement": "pipilot.cloud == ready" },
 			{ "command": "pipilot.cloud.refresh", "title": "Refresh Cloud Agents", "category": "PiPilot", "icon": "$(refresh)" },
 			{ "command": "pipilot.cloud.open", "title": "Open Cloud Chat", "category": "PiPilot", "icon": "$(comment-discussion)" },
@@ -64,7 +80,24 @@
 			{ "command": "pipilot.stop", "title": "Stop the Agent", "category": "PiPilot" }
 		],
 		"menus": {
+			"commandPalette": [
+				{ "command": "pipilot.agent.edit", "when": "false" },
+				{ "command": "pipilot.agent.run", "when": "false" },
+				{ "command": "pipilot.agent.on", "when": "false" },
+				{ "command": "pipilot.agent.off", "when": "false" },
+				{ "command": "pipilot.agent.delete", "when": "false" },
+				{ "command": "pipilot.agent.open", "when": "false" },
+				{ "command": "pipilot.agent.stop", "when": "false" },
+				{ "command": "pipilot.agent.forget", "when": "false" }
+			],
 			"view/title": [
+				{ "command": "pipilot.agent.talk", "when": "view == pipilot.agent", "group": "navigation@1" },
+				{ "command": "pipilot.agent.new", "when": "view == pipilot.agent", "group": "navigation@2" },
+				{ "command": "pipilot.agent.pause", "when": "view == pipilot.agent && !pipilot.agentPaused && pipilot.agent == used", "group": "navigation@3" },
+				{ "command": "pipilot.agent.resume", "when": "view == pipilot.agent && pipilot.agentPaused", "group": "navigation@3" },
+				{ "command": "pipilot.agent.page", "when": "view == pipilot.agent", "group": "1_agent@1" },
+				{ "command": "pipilot.agent.teach", "when": "view == pipilot.agent", "group": "1_agent@2" },
+				{ "command": "pipilot.agent.memory", "when": "view == pipilot.agent", "group": "1_agent@3" },
 				{ "command": "pipilot.newChat", "when": "view == pipilot.chat", "group": "navigation@1" },
 				{ "command": "pipilot.history", "when": "view == pipilot.chat", "group": "navigation@2" },
 				{ "command": "pipilot.openInTab", "when": "view == pipilot.chat", "group": "navigation@3" },
@@ -73,6 +106,13 @@
 				{ "command": "pipilot.cloud.refresh", "when": "view == pipilot.cloudRuns", "group": "navigation@2" }
 			],
 			"view/item/context": [
+				{ "command": "pipilot.agent.run", "when": "view == pipilot.agent && viewItem =~ /^routine/", "group": "inline@1" },
+				{ "command": "pipilot.agent.off", "when": "view == pipilot.agent && viewItem == routine-on", "group": "inline@2" },
+				{ "command": "pipilot.agent.on", "when": "view == pipilot.agent && viewItem == routine-off", "group": "inline@2" },
+				{ "command": "pipilot.agent.edit", "when": "view == pipilot.agent && viewItem =~ /^routine/", "group": "1_routine@1" },
+				{ "command": "pipilot.agent.delete", "when": "view == pipilot.agent && viewItem =~ /^routine/", "group": "2_routine@1" },
+				{ "command": "pipilot.agent.stop", "when": "view == pipilot.agent && viewItem == run-live", "group": "inline@1" },
+				{ "command": "pipilot.agent.forget", "when": "view == pipilot.agent && viewItem == run-over", "group": "inline@1" },
 				{ "command": "pipilot.cloud.bringBack", "when": "view == pipilot.cloudRuns && viewItem =~ /^here/", "group": "inline@1" },
 				{ "command": "pipilot.cloud.delete", "when": "view == pipilot.cloudRuns", "group": "inline@2" }
 			],
@@ -114,6 +154,8 @@
 				"pipilot.autoApprove": { "type": "boolean", "default": false, "scope": "application", "description": "Let the agent edit files and run commands without asking first." },
 				"pipilot.welcome": { "type": "boolean", "default": true, "scope": "application", "description": "Open the Welcome page in a window without a folder." },
 				"pipilot.freeAi.compactAt": { "type": "number", "default": 50000, "minimum": 8000, "scope": "application", "description": "How long a conversation with the free AI may get, in tokens, before the next message starts a new one with a summary of the work so far." },
+				"pipilot.agent.background": { "type": "boolean", "default": true, "scope": "application", "description": "Keep your always-on agent working when you close the last window, while it has routines that are on. An icon in the tray opens PiPilot again, pauses the routines or quits." },
+				"pipilot.agent.runsPerDay": { "type": "number", "default": 40, "minimum": 1, "maximum": 500, "scope": "application", "description": "How many times a day your always-on agent may start by itself. Each run uses a prompt of your plan, or your own model." },
 				"pipilot.computerUse": { "type": "boolean", "default": false, "scope": "application", "description": "Let PiPilot see your screen and use the mouse and keyboard in other apps. It asks before it uses each app, and a Stop button stays on the screen while it works." }
 			}
 		}

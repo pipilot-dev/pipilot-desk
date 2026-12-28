@@ -177,7 +177,7 @@ impl Chat {
     }
 
     pub(super) fn can_go_to_cloud(&self) -> bool {
-        self.facts.cloud && self.facts.run.is_none()
+        self.facts.cloud && self.facts.run.is_none() && self.facts.always.is_none()
     }
 
     fn open_menu(&mut self, kind: MenuKind, rows: Vec<Row>, cx: &mut Context<Self>) {
@@ -332,6 +332,7 @@ impl Chat {
         let hint: SharedString = match (self.busy, narrow) {
             (true, _) => "Add a follow-up".into(),
             _ if there => "Message PiPilot in the cloud".into(),
+            _ if self.facts.always.is_some() => "Message your agent".into(),
             (_, true) => mode_words(self.mode).2.into(),
             _ => format!("{}  ·  @ files  / commands", mode_words(self.mode).2).into(),
         };
@@ -786,6 +787,44 @@ impl Chat {
         Some(tray)
     }
 
+    /// The always-on agent has the chat: which of its conversations this is, and the way back to the project's.
+    fn always(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (name, status) = self.facts.always.as_ref()?;
+        let color = match status.as_str() {
+            "failed" => self.ink.bad,
+            "done" => self.ink.good,
+            "stopped" | "new" => self.ink.soft,
+            _ => self.ink.ember,
+        };
+        let lift = self.ink.lift;
+        let label = if self.facts.has_folder { "Back to project" } else { "Close" };
+        let back = self
+            .ink
+            .button("always-back", label)
+            .flex_none()
+            .px(px(10.))
+            .py(px(3.))
+            .rounded(px(8.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(self.ink.ember)
+            .debug_selector(|| "always-back".into())
+            .hover(move |style| style.bg(lift))
+            .child(label)
+            .on_click(cx.listener(|chat, _, _, cx| chat.post(json!({ "type": "alwaysBack" }), cx)));
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(9.))
+            .pl(px(12.))
+            .pr(px(6.))
+            .py(px(5.))
+            .child(icon("clock", 16., color))
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child("Your agent"))
+            .child(div().flex_1().min_w_0().truncate().text_size(px(14.)).text_color(self.ink.faint).child(name.clone()))
+            .child(back);
+        Some(self.tray().child(row))
+    }
+
     /// The run in the cloud: what it is doing, and the way there or back.
     fn cloud(&self, cx: &mut Context<Self>) -> Option<Div> {
         let run = self.facts.run.as_ref()?;
@@ -1011,11 +1050,11 @@ impl Chat {
         let words = |words: &'static str| div().max_w(px(460.)).text_color(self.ink.soft).child(words);
         let command = |label: &'static str, name: &'static str| self.ink.primary("start", label).mt(px(6.)).px(px(22.)).py(px(10.)).rounded(px(12.)).child(label).on_click(cx.listener(move |chat, _, _, cx| chat.command(name, cx)));
         let mut page = div().w_full().flex().flex_col().gap(px(14.)).when(middle, |page| page.items_center().text_center()).when(!middle, |page| page.items_start()).child(logo(Logo::Large));
-        if !self.facts.has_folder {
+        if !self.facts.has_folder && self.facts.always.is_none() {
             let open = self.ink.quiet("open-folder", "Open folder").mt(px(6.)).px(px(20.)).py(px(10.)).rounded(px(12.)).child("Open folder").on_click(cx.listener(|chat, _, _, cx| chat.command("workbench.action.files.openFolder", cx)));
             return page.child(title("Open a project to take off")).child(words("Describe something new and PiPilot starts it, or open a folder you have.")).child(div().flex().flex_wrap().gap(px(8.)).child(command("Start something new", "pipilot.home")).child(open));
         }
-        if !self.facts.trusted {
+        if !self.has_place() {
             return page
                 .child(title("Do you trust this folder?"))
                 .child(words("PiPilot runs code from your project to build and preview it. Continue if you made it or know who did."))
@@ -1200,7 +1239,7 @@ impl Chat {
 
     fn dock(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let mut stack = div().flex().flex_col().gap(px(8.));
-        let above = [self.asks(window, cx), self.todos(cx), self.changes(cx), self.queue(cx), self.cloud(cx)];
+        let above = [self.asks(window, cx), self.todos(cx), self.changes(cx), self.queue(cx), self.always(cx).or_else(|| self.cloud(cx))];
         let any = above.iter().any(Option::is_some);
         for part in above.into_iter().flatten() {
             stack = stack.child(part);
@@ -1286,7 +1325,7 @@ impl Render for Chat {
                 .into_any_element()
         };
         let dawn = self.dawn();
-        let out = started && self.facts.has_folder && self.facts.trusted && (self.facts.signed_in == Some(false) || self.facts.sign_in_url.is_some());
+        let out = started && self.has_place() && (self.facts.signed_in == Some(false) || self.facts.sign_in_url.is_some());
         // A conversation whose account signed out has its way back in where the message box was.
         let dock = if ready { Some(self.dock(window, cx)) } else { out.then(|| div().flex_none().w_full().flex().justify_center().child(div().w_full().max_w(px(MEASURE)).px(px(side)).pb(px(18.)).child(self.sign_in(cx)))) };
         let stage = div().relative().flex_1().min_h_0().flex().flex_col().overflow_hidden().when(middle, |stage| stage.justify_center()).children(dawn).child(log).children(dock);

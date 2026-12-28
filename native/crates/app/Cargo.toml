@@ -63,6 +63,7 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSData", "NSDate", "NSDateFormatter", "NSDictionary", "NSDistributedNotificationCenter", "NSError", "NSFormatter", "NSGeometry", "NSKeyValueCoding", "NSKeyValueObserving", "NSLocale", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "NSTimeZone", "NSURL", "NSURLRequest", "NSURLResponse", "NSURLSession", "NSUserDefaults", "NSValue", "block2", "objc2-core-foundation"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKContentRuleList", "WKContentRuleListStore", "WKContentWorld", "WKDownload", "WKDownloadDelegate", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKPreferences", "WKScriptMessage", "WKScriptMessageHandler", "WKSnapshotConfiguration", "WKUIDelegate", "WKURLSchemeHandler", "WKURLSchemeTask", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration", "WKWindowFeatures", "block2", "objc2-app-kit", "objc2-core-foundation"] }
 security-framework = "3"
+tray-icon = { version = "0.29", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 same-file = "1"
@@ -85,6 +86,7 @@ windows = { version = "0.62", features = [
 ] }
 # 0.39 is on windows 0.62, GPUI's.
 webview2-com = "0.39"
+tray-icon = { version = "0.29", default-features = false }
 # GPUI's version; windows' `implement` macro names windows_core.
 windows-core = "0.62"
 # GPUI's version.
@@ -124,6 +126,8 @@ zbus = { version = "6", default-features = false, features = ["default-rt", "pro
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "file_chooser", "global_shortcuts", "raw_handle", "wayland"] }
 async-openssl = "0.2"
 gdkx11 = "0.19"
+# The tray icon, over the zbus above.
+ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }
 gtk = "0.19"
 openssl = "0.10"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

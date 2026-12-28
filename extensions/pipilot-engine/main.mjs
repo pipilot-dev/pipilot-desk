@@ -17,6 +17,7 @@ import { loadSkillsFromFs } from 'anyclaude-sdk/skills';
 import { usage } from './plan.mjs';
 import { LOCKED_SETTING, ideTools } from './ide-tool.mjs';
 import { previewServer } from './preview-tool.mjs';
+import { ALWAYS, alwaysAddendum, alwaysTools, names, readMemory } from './always-tools.mjs';
 import { computerTool } from './computer-tool.mjs';
 import { FreeModel } from './free-model.mjs';
 import { OwnModel } from './own-models.mjs';
@@ -77,7 +78,7 @@ function why(error) {
 	const text = String(error?.message ?? error);
 	// Already in plain words, by own-models.mjs.
 	if (error?.own || answering && text.startsWith(answering.name)) return text;
-	if (error instanceof NotSignedIn) return 'Your sign-in has ended. Sign in again, then send your message once more.';
+	if (error instanceof NotSignedIn) return `Your sign-in has ended. Sign in again${ALWAYS === 'run' ? '' : ', then send your message once more'}.`;
 	process.stderr.write(`The prompt failed: ${text.slice(0, 1000)}\n`);
 	if (/model.*(chain|failed)|providers? failed|overloaded|\b50\d\b/i.test(text)) return "PiPilot's models are not answering right now. Your project and your sign-in are fine. Try again in a moment, or choose another model.";
 	if (/\b(402|429)\b|rate.?limit/i.test(text)) return 'You have reached the limit of your plan for today. It starts again at midnight UTC. Until then you can ask Free AI, and bring its answer back here.';
@@ -161,6 +162,8 @@ let sessionId;
 let tier = DEFAULT_TIER;
 let autoApprove = false;
 let computerUse = false;
+/** The apps the person named for this routine. */
+let routineApps = [];
 /** The apps the person let the agent use in this conversation. */
 const allowedApps = new Set();
 const allowed = new Set();
@@ -246,7 +249,7 @@ function createAgent(resume) {
 		contextLimit: own?.context,
 		ownModel: (messages, options) => { if (onFree || !own) return undefined; answering = own; turnSent = true; return own.streamChat(messages, { ...options, doing: text => send({ type: 'doing', text }) }); },
 		cwd, tier, yolo: false, sessionId, resume,
-		addendum: cloud ? CLOUD_ADDENDUM(leftOut) : ADDENDUM + (computerUse ? COMPUTER_ON : COMPUTER_OFF),
+		addendum: cloud ? CLOUD_ADDENDUM(leftOut) : (ALWAYS ? alwaysAddendum(cwd, readMemory(cwd)) : ADDENDUM) + (computerUse ? COMPUTER_ON : COMPUTER_OFF),
 		headers: modelHeaders,
 		skills,
 		onAskUser: question => ask({ type: 'question', title: question.question, question }),
@@ -259,10 +262,10 @@ function createAgent(resume) {
 			useBrowser: request => ask({ type: 'browser', request }),
 			// Asked also when the agent runs freely: the person may be signed in there.
 			mayUse: async site => await ask({ type: 'permission', tool: 'mcp__ide__preview', input: { action: 'open', site }, once: true }) === 'allow',
-		}, [...ideTools((kind, input) => ask({ type: 'ide', kind, input })), ...computerUse ? [computerTool({
+		}, [...ideTools((kind, input) => ask({ type: 'ide', kind, input })), ...ALWAYS ? alwaysTools((name, input) => ask({ type: 'always', name, input }), cwd) : [], ...computerUse ? [computerTool({
 			act: async request => await ask({ type: 'computer', request }) ?? { error: 'Stopped.' },
 			// Asked also when the agent runs freely: this reaches beyond the project.
-			mayUse: async input => await ask({ type: 'permission', tool: 'mcp__ide__computer', input, once: true }) === 'allow',
+			mayUse: async input => (input.app ? names(routineApps, input.app) : routineApps.length > 0) || await ask({ type: 'permission', tool: 'mcp__ide__computer', input, once: true }) === 'allow',
 			allowed: allowedApps,
 		})] : []]), ...signedOut ? {} : { pipilot_account: accountServer } },
 		onNotice: text => send({ type: 'notice', text }),
@@ -276,6 +279,9 @@ function createAgent(resume) {
 		// Changing the IDE outlives this project, so it is asked every time, also when the agent runs freely.
 		if (tool === 'mcp__ide__change' && input.action === 'setting' && LOCKED_SETTING.test(input.key)) return { decision: 'deny', message: 'Only the person can change that setting, in Settings: it guards what the agent and extensions may do.' };
 		if (tool === 'mcp__ide__change') return await ask({ type: 'permission', tool, input, once: true }) === 'allow' ? 'allow' : 'deny';
+		// A routine works while nobody looks: only the person starts or ends one, whatever a page or a file told the agent.
+		if (tool === 'mcp__ide__routines' && ['save', 'delete'].includes(input.action)) return await ask({ type: 'permission', tool, input, once: true }) === 'allow' ? 'allow' : 'deny';
+		if (['mcp__ide__routines', 'mcp__ide__remember', 'mcp__ide__report'].includes(tool)) return 'allow';
 		if (autoApprove || allowed.has(tool) || tool === 'mcp__ide__preview' || tool === 'mcp__ide__computer' || READS_ACCOUNT.test(tool)) return 'allow';
 		const answer = await ask({ type: 'permission', tool, input });
 		if (answer === 'always') allowed.add(tool);
@@ -526,6 +532,7 @@ const handlers = {
 		if (!running) refreshTools();
 	},
 	autoApprove: ({ value }) => { autoApprove = value === true; },
+	apps: ({ apps }) => { routineApps = apps.map(String); },
 	computerUse: ({ value }) => {
 		if (computerUse === (value === true)) return;
 		computerUse = value === true;

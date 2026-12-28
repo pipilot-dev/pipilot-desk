@@ -156,6 +156,9 @@ pub fn handle_launches(mut launches: UnboundedReceiver<Launch>, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Some(launch) = launches.next().await {
             let _ = cx.update(|cx| match launch {
+                // Started again only to come back to it, or by itself while it was there already.
+                Launch::Open { args, .. } if args.iter().any(|arg| arg == crate::background::FLAG) => {}
+                Launch::Open { args, .. } if args.len() <= 1 && crate::background::reveal_all(cx) => {}
                 Launch::Open { args, cwd, launched_from_cli } => crate::workbench::host::start_open_window(args, cwd, false, launched_from_cli, cx),
                 Launch::Status(reply) => drop(reply.send(main_diagnostics(cx))),
             });

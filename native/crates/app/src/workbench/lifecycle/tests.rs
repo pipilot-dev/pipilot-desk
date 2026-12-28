@@ -204,6 +204,26 @@ fn closing_the_last_window_saves_it_as_the_last_active_window(cx: &mut TestAppCo
     // What `restore-windows` then makes of that state is windows_state.rs's own test (`to_restore`).
 }
 
+/// While the always-on agent has work, closing the last window leaves it there, hidden; without, it closes.
+#[gpui::test]
+fn the_last_window_hides_while_the_agent_has_work(cx: &mut TestAppContext) {
+    let (workbench, cx, dir) = open(cx, r#"{ "files.hotExit": "off" }"#);
+    workbench.update(cx, |workbench, _| workbench.skip_dialogs = true);
+    use_app_state(&dir, cx);
+    let id = cx.update(|window, _| window.window_handle().window_id());
+    let close = |cx: &mut VisualTestContext| {
+        workbench.update_in(cx, |workbench, window, cx| _ = workbench.execute_command("workbench.action.closeWindow", vec![], window, cx));
+        cx.run_until_parked();
+    };
+    cx.update(|_, cx| crate::background::set(true, Default::default(), cx));
+    close(cx);
+    assert!(cx.update(|_, cx| crate::background::is_hidden(id, cx)));
+    // As the tray and a second start do it: outside the window.
+    assert!(TestAppContext::update(cx, |cx| crate::background::reveal_all(cx)));
+    cx.run_until_parked();
+    assert!(!cx.update(|_, cx| crate::background::is_hidden(id, cx)));
+}
+
 /// Leaves dirty `a.txt` in its group and opens `b.txt` in a new active group.
 fn open_b_in_another_group(workbench: &gpui::Entity<Workbench>, cx: &mut VisualTestContext, dir: &Path) {
     std::fs::write(dir.join("b.txt"), "b").unwrap();

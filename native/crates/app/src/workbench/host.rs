@@ -487,8 +487,7 @@ pub(super) fn open_window_request(openable: Option<Openable>, mut request: Windo
                 // A window left from a suspended session can have a surface the
                 // compositor no longer maps: activating it alone shows nothing,
                 // so force a redraw first.
-                window.refresh();
-                window.activate_window();
+                crate::background::reveal(window, cx);
             })),
             #[cfg(not(test))]
             None => open_window_or_log(request, cx),

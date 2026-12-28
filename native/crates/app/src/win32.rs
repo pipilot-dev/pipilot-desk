@@ -4,7 +4,7 @@ use gpui::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
+    GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindowAsync, WS_EX_TOPMOST,
 };
 
 /// The HWND of a GPUI window; none on GPUI's test platform.
@@ -12,6 +12,14 @@ fn hwnd(window: &Window) -> Option<HWND> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as HWND),
         _ => None,
+    }
+}
+
+/// Shows or hides a window, its task bar button with it, once the current event is handled.
+pub fn set_shown(window: &Window, shown: bool) {
+    if let Some(hwnd) = hwnd(window) {
+        // SAFETY: a live window's HWND.
+        unsafe { ShowWindowAsync(hwnd, if shown { SW_SHOW } else { SW_HIDE }) };
     }
 }
 

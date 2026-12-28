@@ -29,6 +29,21 @@ pub fn set_wm_state(xid: u32, state: &str, enabled: bool) -> anyhow::Result<()> 
     Ok(())
 }
 
+/// Shows or withdraws a window (ICCCM 4.1.4): withdrawn, it is on no screen and in no task bar.
+pub fn set_mapped(xid: u32, mapped: bool) -> anyhow::Result<()> {
+    let (connection, screen) = x11rb::connect(None).context("connecting to the X server")?;
+    if mapped {
+        connection.map_window(xid)?.check()?;
+        return Ok(());
+    }
+    let root = connection.setup().roots[screen].root;
+    connection.unmap_window(xid)?.check()?;
+    let event = x11rb::protocol::xproto::UnmapNotifyEvent { response_type: x11rb::protocol::xproto::UNMAP_NOTIFY_EVENT, sequence: 0, event: root, window: xid, from_configure: false };
+    connection.send_event(false, root, EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT, event)?;
+    connection.flush()?;
+    Ok(())
+}
+
 /// Puts a window that the window manager does not manage over the others.
 pub fn raise(xid: u32) -> anyhow::Result<()> {
     let (connection, _) = x11rb::connect(None).context("connecting to the X server")?;
