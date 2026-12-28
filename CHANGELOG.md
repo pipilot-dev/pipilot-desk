@@ -2,10 +2,6 @@
 
 What each release brings. The downloads are on the [releases page](https://github.com/pipilot-dev/pipilot-desk/releases).
 
-## Next
-
-- Pressing Add server twice adds a server once.
-
 ## 1.151.0.1, the first release
 
 **Build by describing**
