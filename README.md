@@ -18,7 +18,7 @@ Build apps by describing them, and edit every line yourself when you want to. Pi
 
 ## Download
 
-Releases are at [pipilot-desk/releases](https://github.com/pipilot-dev/pipilot-desk/releases). The app updates itself from there and from nowhere else.
+Releases are at [pipilot-desk/releases](https://github.com/pipilot-dev/pipilot-desk/releases). The app updates itself from there and from nowhere else. [CHANGELOG.md](CHANGELOG.md) says what each one brings.
 
 Previews need [Node.js](https://nodejs.org) 22 or later. The agent needs nothing installed.
 
